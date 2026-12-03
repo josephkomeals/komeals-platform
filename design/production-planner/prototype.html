@@ -78,6 +78,24 @@ details.how{background:var(--card);border:1px solid var(--line);border-radius:10
 details.how summary{cursor:pointer;font-weight:500}
 details.how ol{margin:10px 0 2px;padding-left:20px;color:var(--muted)}
 details.how li{margin-bottom:4px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tabs a{padding:8px 14px;text-decoration:none;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px;font-weight:500}
+.tabs a.on{color:var(--blue);border-color:var(--blue)}
+.sr{border-top:1px solid var(--line)}
+.sr:first-of-type{border-top:0}
+.sr-h{padding:12px 18px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:color-mix(in srgb,var(--row) 45%,transparent)}
+.sr-h b{font-size:15px;flex:1}
+.lab{font-size:12px;color:var(--muted);padding:10px 18px 0;font-weight:500}
+.fillbar{display:inline-flex;gap:3px;vertical-align:middle}
+.fillbar i{display:block;width:16px;height:14px;border-radius:3px;background:var(--green);position:relative;overflow:hidden}
+.fillbar i.part{background:var(--row)}
+.fillbar i.part b{position:absolute;inset:0 auto 0 0;background:#e08a1e}
+.tip{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 16px;border-radius:8px;background:var(--blue-soft);color:var(--blue-dark)}
+.tip span{flex:1 1 260px}
+.tipcell{font-size:13px;color:var(--blue-dark)}
+.link{background:none;border:0;padding:0;color:var(--blue);font:inherit;font-size:13px;cursor:pointer;text-decoration:underline}
+input.txt{width:170px}
+select.sel{height:34px}
 @media (prefers-reduced-motion:reduce){.fill{transition:none}}
 @media (max-width:760px){.app{flex-direction:column}.side{flex:none;flex-direction:row;flex-wrap:wrap;padding:8px max(16px,env(safe-area-inset-left,0px))}.section,.brand,.nav.soon{display:none}.top,.page{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}.card-h .small{flex-basis:100%}.meter{grid-template-columns:1fr 90px}.meter .track{grid-column:1/-1;grid-row:2}th,td{padding:8px 8px}}
 </style>
@@ -110,75 +128,133 @@ details.how li{margin-bottom:4px}
 <script>
 {
 const DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
-// ---- Example setup (the usual numbers)
+// ---- Teams and machines (the usual numbers)
 const resources=[
-  {id:1,name:'Kitchen staff',kind:'staff',units:3,hours:8,days:'12345'},
-  {id:2,name:'Packing staff',kind:'staff',units:2,hours:7.5,days:'12345'},
-  {id:3,name:'Combi ovens',kind:'machine',units:2,hours:7.5,days:'12345'},
-  {id:4,name:'Bratt pan',kind:'machine',units:1,hours:8,days:'12345'},
-  {id:5,name:'Blast chiller',kind:'machine',units:1,hours:12,days:'12345'},
+  {id:1,name:'Kitchen staff',kind:'staff',units:2,hours:8,days:'12345'},
+  {id:2,name:'Packing staff',kind:'staff',units:1,hours:7.5,days:'12345'},
+  {id:3,name:'Combi oven',kind:'machine',units:1,hours:4.5,days:'12345'},
+  {id:4,name:'Bratt pan',kind:'machine',units:1,hours:4,days:'12345'},
+  {id:5,name:'Blast chiller',kind:'machine',units:1,hours:4,days:'12345'},
 ];
+const K=1,P=2,OV=3,BR=4,CH=5;
+// ---- Recipes: sub-recipes, each with hands-on tasks and machine steps
+// task: minutes per `per` portions (+ setup once per production run), done by a team
+// step: a machine that takes `cap` portions per cycle, for `min` minutes per cycle
+const T=(name,team,setup,min,per)=>({name,team,setup,min,per});
+const S=(res,cap,min)=>({res,cap,min});
 const dishes=[
-  {id:1,name:'Chicken soup',batch:80,usual:400,m:{1:90,2:60,4:120,5:60}},
-  {id:2,name:'Roast chicken & potatoes',batch:48,usual:480,m:{1:120,2:75,3:150,5:90}},
-  {id:3,name:'Beef stew',batch:60,usual:300,m:{1:150,2:60,4:180,5:90}},
-  {id:4,name:'Salmon & greens',batch:40,usual:320,m:{1:90,2:60,3:60,5:60}},
-  {id:5,name:'Vegetable lasagne',batch:36,usual:360,m:{1:180,2:60,3:120,5:60}},
-  {id:6,name:'Schnitzel & rice',batch:50,usual:350,m:{1:200,2:60,3:90,5:60}},
+  {id:1,name:'Chicken soup',usual:400,subs:[
+    {name:'Chicken soup base',tasks:[T('Prep veg',K,15,60,100),T('Joint chicken',K,0,50,100)],steps:[S(BR,200,150),S(CH,400,90)]},
+    {name:'Pack',tasks:[T('Ladle & seal',P,10,45,100)],steps:[]}]},
+  {id:2,name:'Roast chicken & potatoes',usual:480,subs:[
+    {name:'Roast chicken',tasks:[T('Season & tray up',K,10,50,60)],steps:[S(OV,96,75),S(CH,300,90)]},
+    {name:'Roast potatoes',tasks:[T('Peel & cut',K,10,60,100)],steps:[S(OV,150,45)]},
+    {name:'Pack',tasks:[T('Assemble & seal',P,10,60,100)],steps:[]}]},
+  {id:3,name:'Beef stew',usual:300,subs:[
+    {name:'Beef stew',tasks:[T('Dice & brown',K,15,90,100)],steps:[S(BR,150,180),S(CH,300,90)]},
+    {name:'Pack',tasks:[T('Ladle & seal',P,10,45,100)],steps:[]}]},
+  {id:4,name:'Salmon & greens',usual:320,subs:[
+    {name:'Salmon fillet',tasks:[T('Portion & season',K,10,30,40),T('Tray up',K,5,20,40)],steps:[S(OV,240,40),S(CH,360,90)]},
+    {name:'Greens',tasks:[T('Wash & trim',K,5,20,50)],steps:[S(BR,400,20)]},
+    {name:'Pack',tasks:[T('Assemble & seal',P,10,52,100)],steps:[]}]},
+  {id:5,name:'Vegetable lasagne',usual:360,subs:[
+    {name:'Tomato & veg sauce',tasks:[T('Chop veg',K,15,60,100)],steps:[S(BR,300,60)]},
+    {name:'Build lasagne trays',tasks:[T('Layer trays',K,10,90,100)],steps:[S(OV,72,50),S(CH,300,90)]},
+    {name:'Pack',tasks:[T('Portion & seal',P,10,52,100)],steps:[]}]},
+  {id:6,name:'Schnitzel & rice',usual:350,subs:[
+    {name:'Schnitzel',tasks:[T('Bash & crumb',K,15,140,100)],steps:[S(OV,120,25),S(CH,300,90)]},
+    {name:'Rice',tasks:[T('Wash rice',K,5,10,100)],steps:[S(BR,400,30)]},
+    {name:'Pack',tasks:[T('Assemble & seal',P,10,52,100)],steps:[]}]},
 ];
 const defHours=(r,d)=>r.days.includes(String(d))?r.units*r.hours:0;
+const resName=id=>resources.find(r=>r.id==id)?.name??'?';
+
+// ---- Time maths for one dish at a given number of portions
+const cyclesFor=(p,cap)=>p>0?Math.ceil(p/cap-1e-9):0;
+function dishTime(d,p){
+  const mins={};const add=(r,m)=>mins[r]=(mins[r]||0)+m;const lines=[];
+  for(const s of d.subs){
+    for(const t of s.tasks){const m=p>0?t.setup+t.min*p/t.per:0;add(t.team,m);lines.push({sub:s,t,m})}
+    for(const st of s.steps){const c=cyclesFor(p,st.cap),last=c?(p-(c-1)*st.cap)/st.cap:0;add(st.res,c*st.min);lines.push({sub:s,st,c,last,m:c*st.min})}
+  }
+  return {mins,lines};
+}
+// Suggest filling a part-full last cycle: prefer options that need no extra machine time, then the emptiest cycle.
+// Only suggests going up by at most a quarter of the batch.
+function suggest(d,p){
+  if(p<=0)return null;
+  const now=dishTime(d,p);
+  const opts=now.lines.filter(l=>l.st&&l.last<0.9).map(l=>{
+    const up=l.c*l.st.cap;if(up<=p||up>p*1.25)return null;
+    const then=dishTime(d,up);
+    const extra=resources.filter(r=>r.kind==='machine'&&(then.mins[r.id]||0)>(now.mins[r.id]||0)+1e-6);
+    return {up,step:l,extraMin:extra.reduce((t,r)=>t+(then.mins[r.id]||0)-(now.mins[r.id]||0),0),
+      extraMachines:extra.map(r=>`${resName(r.id).toLowerCase()} +${num((then.mins[r.id]||0)-(now.mins[r.id]||0))} min`),
+      staff:resources.filter(r=>r.kind==='staff').reduce((t,r)=>t+(then.mins[r.id]||0)-(now.mins[r.id]||0),0)};
+  }).filter(Boolean).sort((a,b)=>a.extraMin-b.extraMin||a.step.last-b.step.last);
+  return opts[0]||null;
+}
+
 // ---- Example weeks
 const weeks=[
-  {id:3,start:'2026-12-07',status:'draft',notes:'Extra roast chicken for the Chanukah order. Micky off Thursday. Oven service Tuesday morning.',hours:{},portions:{}},
+  {id:3,start:'2026-12-07',status:'draft',notes:'Extra roast chicken for the Chanukah order. Micky off Thursday. Combi oven being serviced Tuesday.',hours:{},portions:{}},
   {id:2,start:'2026-11-30',status:'locked',notes:'Normal week.',lockedBy:'Joseph',lockedAt:'27 Nov 2026, 16:40',hours:{},portions:{}},
   {id:1,start:'2026-11-23',status:'locked',notes:'',lockedBy:'Faigy',lockedAt:'20 Nov 2026, 11:05',hours:{},portions:{}},
 ];
-for(const w of weeks){for(const r of resources)for(let d=1;d<=7;d++)w.hours[r.id+':'+d]=defHours(r,d);for(const x of dishes)w.portions[x.id]=x.usual}
-const w3=weeks[0];w3.hours['1:4']=16;w3.hours['3:2']=7.5;w3.portions[2]=600;
+const fillWeek=w=>{for(const r of resources)for(let d=1;d<=7;d++)w.hours[r.id+':'+d]=defHours(r,d);for(const x of dishes)w.portions[x.id]=x.usual};
+weeks.forEach(fillWeek);
+const w3=weeks[0];w3.hours['1:4']=8;w3.hours['3:2']=0;w3.portions[2]=600;w3.portions[4]=600;
 
-// ---- Capacity maths (same as the real build will use)
-const batchesFor=(p,b)=>p>0?Math.ceil(p/b-1e-9):0;
+// ---- Week capacity: add up every dish's time, trim where a team/machine is over
+// Trim/extend in whole cycles of the smallest machine step on that resource (or any machine step; 10 portions if none)
+const stepOf=(d,res)=>{const all=d.subs.flatMap(s=>s.steps),on=all.filter(x=>x.res===res);const c=(on.length?on:all).map(x=>x.cap);return c.length?Math.min(...c):10};
 function plan(w){
-  const rs=resources.filter(r=>!r.off),ds=dishes.filter(d=>!d.off);
-  const per=(d,r)=>d.m[r.id]||0;
-  const b=new Map(ds.map(d=>[d.id,batchesFor(w.portions[d.id]??0,d.batch)]));
-  const loads=rs.map(r=>{let avail=0;for(let d=1;d<=7;d++)avail+=w.hours[r.id+':'+d]??defHours(r,d);
-    const need=ds.reduce((s,d)=>s+b.get(d.id)*per(d,r),0)/60;
-    return {r,avail,need,load:need===0?0:avail<=0?Infinity:need/avail}});
+  const ds=dishes,rs=resources;
+  const avail=new Map(rs.map(r=>{let a=0;for(let d=1;d<=7;d++)a+=w.hours[r.id+':'+d]??defHours(r,d);return [r.id,a*60]}));
+  const want=new Map(ds.map(d=>[d.id,w.portions[d.id]??0]));
+  const total=fit=>{const u=new Map(rs.map(r=>[r.id,0]));for(const d of ds){const m=dishTime(d,fit.get(d.id)).mins;for(const k in m)u.set(+k,u.get(+k)+m[k])}return u};
+  const need=total(want);
+  const loads=rs.map(r=>{const a=avail.get(r.id),n=need.get(r.id);return {r,avail:a/60,need:n/60,load:n===0?0:a<=0?Infinity:n/a}});
   const worst=loads.reduce((a,l)=>l.load>(a?.load??0)?l:a,null);
-  // Trim whole batches until everything fits: always from the team/machine that is most over,
-  // taking from the dish that uses it and has been cut least so far. Dishes that don't use it are untouched.
-  const fit=new Map(b);const used=new Map(loads.map(l=>[l.r.id,l.need*60]));
-  for(let guard=0;guard<10000;guard++){
-    const over=loads.filter(l=>used.get(l.r.id)>l.avail*60+1e-6).sort((a,c)=>used.get(c.r.id)/c.avail-used.get(a.r.id)/a.avail)[0];
+  const fit=new Map(want);
+  for(let g=0;g<2000;g++){
+    const u=total(fit);
+    const over=rs.filter(r=>u.get(r.id)>avail.get(r.id)+1e-6).sort((a,b)=>u.get(b.id)/avail.get(b.id)-u.get(a.id)/avail.get(a.id))[0];
     if(!over)break;
-    const pick=ds.filter(d=>fit.get(d.id)>0&&per(d,over.r)>0).sort((a,c)=>fit.get(c.id)/b.get(c.id)-fit.get(a.id)/b.get(a.id)||per(c,over.r)-per(a,over.r))[0];
+    const pick=ds.filter(d=>fit.get(d.id)>0&&(dishTime(d,fit.get(d.id)).mins[over.id]||0)>0)
+      .sort((a,b)=>fit.get(b.id)/want.get(b.id)-fit.get(a.id)/want.get(a.id))[0];
     if(!pick)break;
-    fit.set(pick.id,fit.get(pick.id)-1);for(const l of loads)used.set(l.r.id,used.get(l.r.id)-per(pick,l.r));
+    const st=stepOf(pick,over.id),cur=fit.get(pick.id);fit.set(pick.id,Math.max(0,(Math.ceil(cur/st-1e-9)-1)*st));
   }
-  const left=new Map(loads.map(l=>[l.r.id,Math.max(0,l.avail*60-ds.reduce((s,d)=>s+fit.get(d.id)*per(d,l.r),0))]));
-  const rows=ds.map(d=>{const want=w.portions[d.id]??0,bt=b.get(d.id),f=fit.get(d.id);
-    let ex=Infinity;for(const r of rs){const m=per(d,r);if(m>0)ex=Math.min(ex,Math.floor(left.get(r.id)/m+1e-9))}
-    if(!isFinite(ex))ex=0;
-    const limit=rs.filter(r=>per(d,r)>0).sort((a,c)=>left.get(a.id)/per(d,a)-left.get(c.id)/per(d,c))[0];
-    return {d,want,bt,can:f>=bt?want:f*d.batch,extra:ex*d.batch,limit}});
-  const want=rows.reduce((t,r)=>t+r.want,0),can=rows.reduce((t,r)=>t+r.can,0);
-  return {loads,rows,frac:want>0?can/want:1,worst:worst&&worst.load>0?worst:null};
+  const used=total(fit);
+  const rows=ds.map(d=>{const wnt=want.get(d.id),f=fit.get(d.id);
+    // room for extra: whole machine cycles of this dish that still fit in what is left
+    const st=stepOf(d);let extra=0;
+    for(let k=1;k<=60;k++){const tryP=(Math.floor(f/st)+k)*st,a=dishTime(d,f).mins,b=dishTime(d,tryP).mins;
+      if(rs.every(r=>used.get(r.id)-(a[r.id]||0)+(b[r.id]||0)<=avail.get(r.id)+1e-6))extra=tryP-f;else break}
+    const tm=dishTime(d,wnt);
+    const cyc=tm.lines.filter(l=>l.st).map(l=>({name:resName(l.st.res),c:l.c,last:l.last,sub:l.sub.name}));
+    return {d,want:wnt,can:Math.min(wnt,f),extra,cyc,tip:suggest(d,wnt)}});
+  const wt=rows.reduce((t,r)=>t+r.want,0),cn=rows.reduce((t,r)=>t+r.can,0);
+  return {loads,rows,frac:wt>0?cn/wt:1,worst:worst&&worst.load>0?worst:null};
 }
 
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=(x,dp=1)=>isFinite(x)?x.toLocaleString('en-GB',{maximumFractionDigits:dp}):'–';
+const hm=m=>{m=Math.round(m);return m<60?m+' min':Math.floor(m/60)+' h'+(m%60?' '+m%60+' min':'')};
 const pct=x=>isFinite(x)?Math.round(x*100)+'%':'No time';
 const tone=l=>l>1?'red':l>0.9?'orange':'green';
 const fdate=s=>new Date(s+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
 const status=w=>w.status==='locked'?'<span class="pill green">Locked</span>':'<span class="pill orange">Draft</span>';
+const fillbar=(c,last)=>c?`<span class="fillbar" title="Last cycle ${pct(last)} full">${Array.from({length:Math.min(c,8)},(_,i)=>i<c-1||last>=0.999?'<i></i>':`<i class="part"><b style="width:${last*100}%"></b></i>`).join('')}${c>8?' …':''}</span>`:'';
 const page=document.getElementById('page');
+const tabs=on=>`<nav class="tabs"><a href="#weeks" class="${on==='weeks'?'on':''}">Week plans</a><a href="#recipes" class="${on==='recipes'?'on':''}">Recipe times</a><a href="#setup" class="${on==='setup'?'on':''}">Teams &amp; machines</a></nav>`;
+const tipText=t=>`Make <b>${num(t.up,0)}</b> to fill the last ${esc(resName(t.step.st.res).toLowerCase())} cycle for ${esc(t.step.sub.name.toLowerCase())} (now ${pct(t.step.last)} full). ${t.extraMachines.length?'Also needs '+t.extraMachines.join(', ')+'.':'No extra machine time.'} About ${hm(t.staff)} more hands-on work.`;
 
 // ---- Week list
 function viewWeeks(){
   page.innerHTML=`
-  <div class="head"><div><h1>Production planning</h1><p class="sub">What can we make next week, given our staff, machines and dishes?</p></div>
-    <a class="btn ghost" href="#setup">Staff, machines &amp; dishes</a></div>
+  <div><h1>Production planning</h1><p class="sub">What can we make next week, given our staff, machines and recipes?</p></div>${tabs('weeks')}
   <section class="card"><div class="card-h"><h2>Plan a week</h2></div>
     <form class="card-b" id="newweek" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
       <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)">Week starting (Monday)<input type="date" id="ws" value="2026-12-14"></label>
@@ -191,8 +267,7 @@ function viewWeeks(){
   </tbody></table></section>`;
   document.getElementById('newweek').onsubmit=e=>{e.preventDefault();
     const s=document.getElementById('ws').value;let w=weeks.find(x=>x.start===s);
-    if(!w){w={id:Math.max(...weeks.map(x=>x.id))+1,start:s,status:'draft',notes:'',hours:{},portions:{}};
-      for(const r of resources)for(let d=1;d<=7;d++)w.hours[r.id+':'+d]=defHours(r,d);for(const x of dishes)w.portions[x.id]=x.usual;
+    if(!w){w={id:Math.max(...weeks.map(x=>x.id))+1,start:s,status:'draft',notes:'',hours:{},portions:{}};fillWeek(w);
       weeks.unshift(w);weeks.sort((a,b)=>b.start.localeCompare(a.start))}
     location.hash='week-'+w.id};
 }
@@ -208,27 +283,27 @@ function viewWeek(w){
   <div class="tiles" id="tiles"></div>
   <section class="card"><div class="card-h"><h2>How busy each team and machine is</h2><span class="small">Line = all the hours available that week</span></div>
     <div class="card-b meters" id="meters"></div></section>
-  <section class="card scroll"><div class="card-h"><h2>Dishes</h2><span class="small">Change portions and everything updates</span></div>
-    <table><thead><tr><th>Dish</th><th class="n">Portions wanted</th><th class="n">Batches</th><th class="n">Can make</th><th class="n">Room for extra</th><th>Held back by</th></tr></thead><tbody id="dish"></tbody></table></section>
+  <section class="card scroll"><div class="card-h"><h2>Dishes</h2><span class="small">Times come from each dish's <a href="#recipes">recipe times</a>. Blocks = machine cycles, orange = part-full last cycle</span></div>
+    <table><thead><tr><th>Dish</th><th class="n">Portions wanted</th><th>Machine cycles</th><th class="n">Can make</th><th class="n">Room for extra</th><th>Worth doing</th></tr></thead><tbody id="dish"></tbody></table></section>
   <section class="card scroll"><div class="card-h"><h2>Hours available this week</h2><span class="small">Staff = people × hours on shift. Machines = machines × hours running</span></div>
     <table><thead><tr><th>Team / machine</th>${DAYS.map(d=>`<th class="n">${d}</th>`).join('')}<th class="n">Total</th></tr></thead><tbody id="hrs"></tbody></table></section>
   <section class="card"><div class="card-b"><label style="display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)">Notes
     <input id="notes" value="${esc(w.notes)}" ${ed?'':'disabled'} placeholder="e.g. Micky off Thursday, oven service Tuesday" style="width:100%"></label></div></section>
   <details class="how"><summary>How the numbers are worked out</summary><ol>
-    <li>Portions wanted ÷ portions per batch, rounded up = batches.</li>
-    <li>Batches × minutes per batch on each team or machine = hours needed.</li>
-    <li>Hours needed ÷ hours available = how busy it is. Over 100% means it doesn't fit.</li>
-    <li>If anything is over 100%, whole batches are taken off the dishes that use it, a little from each in turn, until it fits. Dishes that don't use it are left alone. What's left is “Can make”.</li>
-    <li>“Room for extra” = how much more of that one dish fits in the time left over. “Held back by” = which team or machine runs out first for it.</li>
+    <li>Each dish is split into sub-recipes. Every sub-recipe has hands-on tasks (minutes per so many portions, plus setup) and machine steps (portions per cycle, minutes per cycle).</li>
+    <li>Machine cycles = portions ÷ portions per cycle, rounded up. A half-empty cycle takes as long as a full one.</li>
+    <li>All dishes are added up per team and machine, then compared with the hours available. Over 100% means it doesn't fit.</li>
+    <li>If anything is over, whole machine cycles are taken off the dishes that use it, a little from each in turn, until it fits. What's left is “Can make”.</li>
+    <li>“Worth doing” spots a part-full last cycle and says how many more portions would fill it, and what that costs in other time.</li>
   </ol></details>`;
   const hrs=document.getElementById('hrs');
-  hrs.innerHTML=resources.filter(r=>!r.off).map(r=>`<tr><td style="white-space:nowrap">${esc(r.name)}<div class="small">${r.kind==='staff'?'Staff':'Machine'} · usually ${num(r.units)} × ${num(r.hours)} h</div></td>
+  hrs.innerHTML=resources.map(r=>`<tr><td style="white-space:nowrap">${esc(r.name)}<div class="small">${r.kind==='staff'?'Staff':'Machine'} · usually ${num(r.units)} × ${num(r.hours)} h</div></td>
     ${DAYS.map((_,i)=>{const k=r.id+':'+(i+1);return `<td class="n" style="padding-left:4px;padding-right:4px"><input class="num" data-h="${k}" inputmode="decimal" value="${w.hours[k]}" ${ed?'':'disabled'}></td>`}).join('')}
     <td class="n" data-tot="${r.id}"></td></tr>`).join('');
   const dish=document.getElementById('dish');
-  dish.innerHTML=dishes.filter(d=>!d.off).map(d=>`<tr data-d="${d.id}"><td>${esc(d.name)}<div class="small">${num(d.batch)} per batch</div></td>
+  dish.innerHTML=dishes.map(d=>`<tr data-d="${d.id}"><td style="min-width:150px"><a href="#recipe-${d.id}">${esc(d.name)}</a><div class="small">${d.subs.length} sub-recipes</div></td>
     <td class="n"><input class="num wide" data-p="${d.id}" inputmode="decimal" value="${w.portions[d.id]}" ${ed?'':'disabled'}></td>
-    <td class="n" data-c="bt"></td><td class="n" data-c="can"></td><td class="n" data-c="ex"></td><td data-c="lim"></td></tr>`).join('');
+    <td data-c="cyc" style="min-width:240px"></td><td class="n" data-c="can"></td><td class="n" data-c="ex"></td><td data-c="tip" style="min-width:200px"></td></tr>`).join('');
   const update=()=>{
     const p=plan(w);
     document.getElementById('tiles').innerHTML=`
@@ -242,61 +317,114 @@ function viewWeek(w){
       <div class="track"><div class="fill ${t}" style="width:${wd}%"></div><div class="cap" style="left:${100/max}%"></div>${wd>12?`<span class="lbl">${pct(l.load)}</span>`:''}</div>
       <div class="val"><span class="pill ${t}">${l.load>1?'Over by '+num(l.need-l.avail)+' h':num(Math.max(0,l.avail-l.need))+' h spare'}</span></div></div>`}).join('');
     for(const r of p.rows){const tr=dish.querySelector(`[data-d="${r.d.id}"]`);
-      tr.querySelector('[data-c=bt]').textContent=r.bt;
+      tr.querySelector('[data-c=cyc]').innerHTML=r.cyc.map(c=>`<div style="white-space:nowrap;font-size:13px">${fillbar(c.c,c.last)} ${esc(c.name)} ×${c.c} <span class="small">${esc(c.sub.toLowerCase())}</span></div>`).join('')||'<span class="muted">–</span>';
       tr.querySelector('[data-c=can]').innerHTML=`<span class="pill ${r.can>=r.want?'green':'red'}">${num(r.can,0)}</span>`;
       tr.querySelector('[data-c=ex]').innerHTML=r.extra>0?'+'+num(r.extra,0):'<span style="color:var(--muted)">0</span>';
-      tr.querySelector('[data-c=lim]').textContent=r.limit?r.limit.name:'–'}
-    for(const r of resources.filter(r=>!r.off)){let t=0;for(let d=1;d<=7;d++)t+=w.hours[r.id+':'+d];hrs.querySelector(`[data-tot="${r.id}"]`).textContent=num(t)+' h'}
+      tr.querySelector('[data-c=tip]').innerHTML=r.tip&&ed?`<div class="tipcell">Make ${num(r.tip.up,0)} to fill the last ${esc(resName(r.tip.step.st.res).toLowerCase())} cycle${r.tip.extraMachines.length?' (also '+esc(r.tip.extraMachines.join(', '))+')':''}. <button class="link" data-use="${r.d.id}" data-v="${r.tip.up}">Use ${num(r.tip.up,0)}</button></div>`:'<span class="muted">–</span>'}
+    for(const r of resources){let t=0;for(let d=1;d<=7;d++)t+=w.hours[r.id+':'+d];hrs.querySelector(`[data-tot="${r.id}"]`).textContent=num(t)+' h'}
     page.querySelectorAll('input[data-h],input[data-p]').forEach(i=>{
       const usual=i.dataset.h?defHours(resources.find(r=>r.id==i.dataset.h.split(':')[0]),+i.dataset.h.split(':')[1]):dishes.find(d=>d.id==i.dataset.p).usual;
       i.classList.toggle('changed',+i.value!==usual);i.title=+i.value!==usual?'Usual: '+usual:''});
   };
   page.oninput=e=>{const i=e.target,v=Math.max(0,Number(i.value)||0);
     if(i.dataset.h)w.hours[i.dataset.h]=v;else if(i.dataset.p)w.portions[i.dataset.p]=v;else if(i.id==='notes')w.notes=i.value;update()};
+  page.onclick=e=>{const b=e.target.closest('[data-use]');if(!b)return;w.portions[b.dataset.use]=+b.dataset.v;page.querySelector(`input[data-p="${b.dataset.use}"]`).value=b.dataset.v;update()};
   const on=(id,f)=>{const b=document.getElementById(id);if(b)b.onclick=f};
   on('lock',()=>{w.status='locked';w.lockedBy='Joseph';w.lockedAt=new Date().toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'});viewWeek(w)});
   on('unlock',()=>{w.status='draft';viewWeek(w)});
-  on('reset',()=>{for(const r of resources)for(let d=1;d<=7;d++)w.hours[r.id+':'+d]=defHours(r,d);for(const x of dishes)w.portions[x.id]=x.usual;viewWeek(w)});
+  on('reset',()=>{fillWeek(w);viewWeek(w)});
   update();
 }
 
-// ---- Setup
+// ---- Recipe list
+function viewRecipes(){
+  page.innerHTML=`<div><h1>Production planning</h1><p class="sub">How long each dish takes: hands-on tasks and machine cycles, per sub-recipe.</p></div>${tabs('recipes')}
+  <section class="card scroll"><table><thead><tr><th>Dish</th><th>Sub-recipes</th><th class="n">Usual a week</th><th class="n">Staff time</th><th>Machine time (usual week)</th></tr></thead><tbody>
+  ${dishes.map(d=>{const t=dishTime(d,d.usual).mins;return `<tr><td style="white-space:nowrap"><a href="#recipe-${d.id}">${esc(d.name)}</a></td>
+    <td style="color:var(--muted)">${d.subs.map(s=>esc(s.name)).join(', ')}</td><td class="n">${num(d.usual,0)}</td>
+    <td class="n">${hm(resources.filter(r=>r.kind==='staff').reduce((s,r)=>s+(t[r.id]||0),0))}</td>
+    <td style="font-size:13px">${resources.filter(r=>r.kind==='machine'&&t[r.id]).map(r=>`${esc(r.name)} ${hm(t[r.id])}`).join(' · ')}</td></tr>`}).join('')}
+  </tbody></table></section>
+  <p class="note">In the real version these link to the full recipe (ingredients, yields) once recipes are built, and sub-recipes like rice can be shared between dishes.</p>`;
+}
+
+// ---- One recipe: sub-recipes, tasks, machine steps, and a batch-size calculator
+function viewRecipe(d){
+  let p=d.id===4?600:d.usual;
+  const draw=()=>{
+    const t=dishTime(d,p),tip=suggest(d,p);
+    const staff=resources.filter(r=>r.kind==='staff'),mach=resources.filter(r=>r.kind==='machine'&&t.mins[r.id]);
+    page.innerHTML=`<div class="head"><div><p class="crumb"><a href="#recipes">Recipe times</a></p><h1>${esc(d.name)}</h1>
+      <p class="sub">Usually ${num(d.usual,0)} portions a week · ${d.subs.length} sub-recipes</p></div>
+      <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)">Try a batch of (portions)<input id="try" class="num wide" style="width:110px;font-size:16px" value="${p}" inputmode="numeric"></label></div>
+    <div class="tiles">
+      ${staff.map(r=>`<div class="card tile"><div class="k">${esc(r.name)}</div><div class="v">${hm(t.mins[r.id]||0)}</div><div class="d">person-time for ${num(p,0)}</div></div>`).join('')}
+      ${mach.map(r=>`<div class="card tile"><div class="k">${esc(r.name)}</div><div class="v">${hm(t.mins[r.id])}</div><div class="d">${t.lines.filter(l=>l.st&&l.st.res===r.id).reduce((s,l)=>s+l.c,0)} cycles</div></div>`).join('')}
+    </div>
+    ${tip?`<div class="tip"><span>${tipText(tip)}</span><button class="btn sm" id="usetip">Try ${num(tip.up,0)}</button></div>`:p>0?'<p class="msg ok">Every machine cycle is at least 90% full at this batch size.</p>':''}
+    <section class="card">${d.subs.map((s,si)=>`<div class="sr">
+      <div class="sr-h"><b>${esc(s.name)}</b><span class="small">${hm(t.lines.filter(l=>l.sub===s).reduce((a,l)=>a+l.m,0))} in total for ${num(p,0)}</span></div>
+      <div class="lab">Hands-on tasks</div>
+      <div class="scroll"><table><thead><tr><th>Task</th><th>Team</th><th class="n">Setup (min)</th><th class="n">Minutes</th><th class="n">per portions</th><th class="n">For ${num(p,0)}</th></tr></thead><tbody>
+      ${s.tasks.map((x,ti)=>`<tr><td><input class="txt" data-s="${si}" data-t="${ti}" data-f="name" value="${esc(x.name)}"></td>
+        <td><select class="sel" data-s="${si}" data-t="${ti}" data-f="team">${resources.filter(r=>r.kind==='staff').map(r=>`<option value="${r.id}" ${r.id===x.team?'selected':''}>${esc(r.name)}</option>`).join('')}</select></td>
+        <td class="n"><input class="num" data-s="${si}" data-t="${ti}" data-f="setup" value="${x.setup}" inputmode="decimal"></td>
+        <td class="n"><input class="num" data-s="${si}" data-t="${ti}" data-f="min" value="${x.min}" inputmode="decimal"></td>
+        <td class="n"><input class="num" data-s="${si}" data-t="${ti}" data-f="per" value="${x.per}" inputmode="decimal"></td>
+        <td class="n">${hm(p>0?x.setup+x.min*p/x.per:0)}</td></tr>`).join('')}
+      <tr><td colspan="6"><button class="link" data-add="task" data-s="${si}">+ Add task</button></td></tr></tbody></table></div>
+      <div class="lab">Machine steps</div>
+      <div class="scroll"><table><thead><tr><th>Machine</th><th class="n">Portions per cycle</th><th class="n">Minutes per cycle</th><th>Cycles for ${num(p,0)}</th><th class="n">Machine time</th></tr></thead><tbody>
+      ${s.steps.map((x,xi)=>{const c=cyclesFor(p,x.cap),last=c?(p-(c-1)*x.cap)/x.cap:0;return `<tr>
+        <td><select class="sel" data-s="${si}" data-x="${xi}" data-f="res">${resources.filter(r=>r.kind==='machine').map(r=>`<option value="${r.id}" ${r.id===x.res?'selected':''}>${esc(r.name)}</option>`).join('')}</select></td>
+        <td class="n"><input class="num" data-s="${si}" data-x="${xi}" data-f="cap" value="${x.cap}" inputmode="decimal"></td>
+        <td class="n"><input class="num" data-s="${si}" data-x="${xi}" data-f="min" value="${x.min}" inputmode="decimal"></td>
+        <td style="white-space:nowrap">${fillbar(c,last)} ${c} ${c===1?'cycle':'cycles'}${c&&last<0.999?`<span class="small"> · last ${pct(last)} full</span>`:''}</td>
+        <td class="n">${hm(c*x.min)}</td></tr>`}).join('')||'<tr><td colspan="5" class="small">No machines for this step</td></tr>'}
+      <tr><td colspan="5"><button class="link" data-add="step" data-s="${si}">+ Add machine step</button></td></tr></tbody></table></div>
+    </div>`).join('')}</section>
+    <p class="note">Tasks scale with portions (e.g. 15 min per 40 portions), plus setup time once per run. Machine time goes up in whole cycles. In the real version each change is saved with the audit log, and later the times can be checked against how long make orders actually took.</p>`;
+    const inp=document.getElementById('try');
+    inp.oninput=()=>{p=Math.max(0,Math.round(+inp.value||0));const pos=inp.selectionStart;draw();const n=document.getElementById('try');n.focus();try{n.setSelectionRange(pos,pos)}catch(e){}};
+    const ut=document.getElementById('usetip');if(ut)ut.onclick=()=>{p=tip.up;draw()};
+  };
+  page.onchange=e=>{const el=e.target,s=d.subs[el.dataset.s];if(!s||!el.dataset.f)return;
+    const o=el.dataset.t!==undefined?s.tasks[el.dataset.t]:s.steps[el.dataset.x];if(!o)return;
+    const f=el.dataset.f;o[f]=f==='name'?el.value:Math.max(f==='cap'||f==='per'?1:0,+el.value||0);draw()};
+  page.onclick=e=>{const b=e.target.closest('[data-add]');if(!b)return;const s=d.subs[b.dataset.s];
+    if(b.dataset.add==='task')s.tasks.push(T('New task',K,0,20,100));else s.steps.push(S(OV,100,30));draw()};
+  draw();
+}
+
+// ---- Teams and machines
 function viewSetup(){
-  page.innerHTML=`
-  <div><p class="crumb"><a href="#weeks">Production planning</a></p><h1>Staff, machines &amp; dishes</h1>
-    <p class="sub">The usual numbers. Each week's plan starts from these and can be adjusted for that week.</p></div>
+  page.innerHTML=`<div><h1>Production planning</h1><p class="sub">The usual hours. Each week's plan starts from these and can be adjusted for that week.</p></div>${tabs('setup')}
   <section class="card scroll"><div class="card-h"><h2>Teams and machines</h2><span class="small">Hours a day = units × hours, on working days</span></div>
     <table><thead><tr><th>Name</th><th>Type</th><th class="n">Units</th><th class="n">Hours a day</th><th>Working days</th><th class="n">Hours a week</th></tr></thead><tbody id="res"></tbody></table></section>
-  <section class="card scroll"><div class="card-h"><h2>Dishes: what one batch uses</h2><span class="small">Minutes per batch. Staff minutes = person-minutes, so 2 people × 30 min = 60</span></div>
-    <table><thead><tr><th>Dish</th><th class="n">Per batch</th><th class="n">Usual a week</th>${resources.map(r=>`<th class="n">${esc(r.name)}</th>`).join('')}</tr></thead><tbody id="dsh"></tbody></table></section>
-  <p class="note">In the real version each row has a Save button, new rows can be added, and every change goes in the audit log. Later these times can come from recipes and past make orders instead of being typed in.</p>`;
+  <p class="note">Units = people on shift, or number of machines. Two combi ovens = 2 units, so two cycles can run at once.</p>`;
   const res=document.getElementById('res');
-  const draw=()=>{res.innerHTML=resources.map(r=>`<tr data-r="${r.id}"><td style="white-space:nowrap;font-weight:500">${esc(r.name)}</td>
+  res.innerHTML=resources.map(r=>`<tr data-r="${r.id}"><td style="white-space:nowrap;font-weight:500">${esc(r.name)}</td>
     <td>${r.kind==='staff'?'Staff':'Machine'}</td>
     <td class="n"><input class="num" data-f="units" value="${r.units}" inputmode="decimal"></td>
     <td class="n"><input class="num" data-f="hours" value="${r.hours}" inputmode="decimal"></td>
     <td class="days">${DAYS.map((d,i)=>`<label><input type="checkbox" data-day="${i+1}" ${r.days.includes(String(i+1))?'checked':''}>${d.slice(0,2)}</label>`).join('')}</td>
-    <td class="n" data-wk></td></tr>`).join('');tot()};
+    <td class="n" data-wk></td></tr>`).join('');
   const tot=()=>res.querySelectorAll('tr').forEach(tr=>{const r=resources.find(x=>x.id==tr.dataset.r);let t=0;for(let d=1;d<=7;d++)t+=defHours(r,d);tr.querySelector('[data-wk]').textContent=num(t)+' h'});
-  draw();
+  tot();
   res.oninput=e=>{const tr=e.target.closest('tr'),r=resources.find(x=>x.id==tr.dataset.r);
     if(e.target.dataset.f)r[e.target.dataset.f]=Math.max(0,Number(e.target.value)||0);
     if(e.target.dataset.day)r.days=[...tr.querySelectorAll('[data-day]')].filter(c=>c.checked).map(c=>c.dataset.day).join('');tot()};
-  const dsh=document.getElementById('dsh');
-  dsh.innerHTML=dishes.map(d=>`<tr data-d="${d.id}"><td style="white-space:nowrap;font-weight:500">${esc(d.name)}</td>
-    <td class="n"><input class="num" data-f="batch" value="${d.batch}" inputmode="decimal"></td>
-    <td class="n"><input class="num" data-f="usual" value="${d.usual}" inputmode="decimal"></td>
-    ${resources.map(r=>`<td class="n" style="padding-left:4px;padding-right:4px"><input class="num" data-m="${r.id}" value="${d.m[r.id]??''}" placeholder="–" inputmode="decimal"></td>`).join('')}</tr>`).join('');
-  dsh.oninput=e=>{const d=dishes.find(x=>x.id==e.target.closest('tr').dataset.d),v=Math.max(0,Number(e.target.value)||0);
-    if(e.target.dataset.f)d[e.target.dataset.f]=e.target.dataset.f==='batch'?Math.max(1,v):v;else d.m[e.target.dataset.m]=v};
 }
 
 function route(){
-  const h=location.hash.slice(1)||'week-3';page.oninput=null;
-  const m=h.match(/^week-(\d+)$/);const w=m&&weeks.find(x=>x.id==m[1]);
-  if(w)viewWeek(w);else if(h==='setup')viewSetup();else viewWeeks();
+  const h=location.hash.slice(1)||'week-3';page.oninput=null;page.onclick=null;page.onchange=null;
+  let m;
+  if((m=h.match(/^week-(\d+)$/))&&weeks.find(x=>x.id==m[1]))viewWeek(weeks.find(x=>x.id==m[1]));
+  else if((m=h.match(/^recipe-(\d+)$/))&&dishes.find(x=>x.id==m[1]))viewRecipe(dishes.find(x=>x.id==m[1]));
+  else if(h==='recipes')viewRecipes();else if(h==='setup')viewSetup();else viewWeeks();
   window.scrollTo(0,0);
 }
 addEventListener('hashchange',route);route();
 }
 </script>
+
