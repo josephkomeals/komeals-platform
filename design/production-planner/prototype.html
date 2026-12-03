@@ -1,0 +1,302 @@
+<title>Production Planner Prototype</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+/* VOICE work: an internal kitchen tool, same as the rest of the KoMeals Platform
+   IDEA the real app screen (Zoho Inventory style shell), clickable, with example data
+   PICTURE the load meter per staff pool / machine, live as numbers change
+   COLOUR platform tokens: neutral blue, green done, orange draft/near, red over
+   TYPE Inter throughout
+   LAYOUT sidebar + page; phone: sidebar becomes a top strip, tables scroll */
+:root{color-scheme:light dark;--bg:light-dark(#f6f7fb,#11151d);--card:light-dark(#fff,#1a202b);--ink:light-dark(#1c2230,#e7eaf0);--muted:light-dark(#5b6475,#9aa3b5);--line:light-dark(#e3e6ee,#2a3140);--row:light-dark(#eef0f5,#232a37);--field:light-dark(#d5d9e3,#3a4354);--blue:light-dark(#2f6fdb,#5b8ff0);--blue-dark:light-dark(#1f55b3,#86abf5);--blue-soft:light-dark(#e4ecfb,#1d2c4a);--green:light-dark(#1f7a4a,#5fcf8f);--green-soft:light-dark(#e3f4ea,#163325);--orange:light-dark(#8a4b00,#f0a54a);--orange-soft:light-dark(#fdf0dc,#3a2a12);--red:light-dark(#b42318,#f37b70);--red-soft:light-dark(#fde8e7,#3d1c1a);--side:#1d2433;--side-hover:#2b3447}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);font:14px/1.45 Inter,system-ui,sans-serif;color:var(--ink);overflow-x:clip}
+a{color:var(--blue)}
+.app{display:flex;min-height:100vh}
+.side{flex:0 0 210px;background:var(--side);padding:16px 12px;display:flex;flex-direction:column;gap:2px}
+.brand{color:#fff;font-weight:600;font-size:16px;padding:6px 14px 18px}.brand span{color:#8fa0bf;font-weight:400}
+.nav{padding:9px 14px;border-radius:6px;color:#c9cfdc;text-decoration:none;display:block}
+.nav:hover{background:var(--side-hover);color:#fff}
+.nav.on,.nav.on:hover{background:var(--blue);color:#fff}
+.nav.soon{color:#6b7690;pointer-events:none}
+.section{color:#8fa0bf;font-size:12px;padding:18px 14px 6px}
+main{flex:1 1 auto;display:flex;flex-direction:column}
+.top{background:var(--card);border-bottom:1px solid var(--line);padding:12px 28px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.top .grow{flex:1}
+.proto{font-size:12px;padding:3px 9px;border-radius:999px;background:var(--blue-soft);color:var(--blue-dark)}
+.env{font-size:12px;padding:3px 9px;border-radius:999px;background:var(--orange-soft);color:var(--orange)}
+.avatar{width:34px;height:34px;border-radius:50%;background:var(--blue-soft);color:var(--blue-dark);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600}
+.page{padding:24px 28px 48px;display:flex;flex-direction:column;gap:20px;max-width:1240px}
+h1{margin:0;font-size:26px;font-weight:600;letter-spacing:-.01em;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+h2{margin:0;font-size:16px;font-weight:600}
+.sub{margin:4px 0 0;color:var(--muted)}
+.crumb{margin:0 0 2px;font-size:13px}
+.head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px}
+.card-h{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.card-h h2{flex:1}
+.card-b{padding:16px 18px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-weight:500;color:var(--muted);font-size:13px;padding:10px 14px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 14px;border-bottom:1px solid var(--row);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.small{font-size:12px;color:var(--muted)}
+.pill{font-size:12px;padding:3px 9px;border-radius:999px;white-space:nowrap;display:inline-block;background:var(--row);color:var(--muted);font-weight:500}
+.pill.green{background:var(--green-soft);color:var(--green)}.pill.orange{background:var(--orange-soft);color:var(--orange)}.pill.red{background:var(--red-soft);color:var(--red)}
+.btn{height:36px;padding:0 14px;border:0;border-radius:6px;background:var(--blue);color:#fff;font:inherit;font-weight:500;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;white-space:nowrap}
+.btn:hover{background:var(--blue-dark)}
+.btn.ghost{background:var(--card);color:var(--ink);border:1px solid var(--field)}
+.btn.sm{height:30px;padding:0 10px;font-size:13px}
+input,select{height:34px;border:1px solid var(--field);border-radius:6px;padding:0 8px;font:inherit;font-size:14px;background:var(--card);color:var(--ink)}
+input.num{width:64px;text-align:right;font-variant-numeric:tabular-nums}
+input.wide{width:84px}
+input:disabled{border-color:transparent;background:transparent;color:var(--ink);opacity:1}
+input:focus,select:focus{outline:2px solid var(--blue);outline-offset:-1px}
+.changed{background:var(--orange-soft)!important}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.tile{padding:14px 16px}.tile .k{font-size:13px;color:var(--muted)}.tile .v{font-size:24px;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums}
+.tile .d{font-size:13px;color:var(--muted);margin-top:2px}
+.meters{display:flex;flex-direction:column;gap:14px}
+.meter{display:grid;grid-template-columns:minmax(120px,190px) 1fr 120px;gap:14px;align-items:center}
+.meter .nm{font-weight:500}.meter .nm small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+.track{position:relative;height:26px;background:var(--row);border-radius:6px;overflow:hidden}
+.fill{position:absolute;inset:0 auto 0 0;border-radius:6px;transition:width .35s ease}
+.fill.green{background:var(--green)}.fill.orange{background:#e08a1e}.fill.red{background:var(--red)}
+.cap{position:absolute;top:0;bottom:0;width:2px;background:var(--ink);opacity:.55}
+.track .lbl{position:absolute;left:10px;top:0;line-height:26px;font-size:12px;color:#fff;font-weight:600;white-space:nowrap}
+.meter .val{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.msg{padding:10px 14px;border-radius:6px;background:var(--orange-soft);color:var(--orange);margin:0}
+.msg.ok{background:var(--green-soft);color:var(--green)}
+.days label{display:inline-flex;align-items:center;gap:3px;margin-right:6px;font-size:13px;white-space:nowrap}
+.days input{height:auto}
+.note{font-size:13px;color:var(--muted);margin:0}
+details.how{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 18px}
+details.how summary{cursor:pointer;font-weight:500}
+details.how ol{margin:10px 0 2px;padding-left:20px;color:var(--muted)}
+details.how li{margin-bottom:4px}
+@media (prefers-reduced-motion:reduce){.fill{transition:none}}
+@media (max-width:760px){.app{flex-direction:column}.side{flex:none;flex-direction:row;flex-wrap:wrap;padding:8px max(16px,env(safe-area-inset-left,0px))}.section,.brand,.nav.soon{display:none}.top,.page{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}.card-h .small{flex-basis:100%}.meter{grid-template-columns:1fr 90px}.meter .track{grid-column:1/-1;grid-row:2}th,td{padding:8px 8px}}
+</style>
+
+<div class="app">
+  <nav class="side" aria-label="Main">
+    <div class="brand">KoMeals <span>Platform</span></div>
+    <a class="nav" href="#home" onclick="return false">Home</a>
+    <span class="nav soon">Inventory</span>
+    <a class="nav on" id="nav-prod" href="#weeks">Production</a>
+    <span class="nav soon">Planner</span>
+    <span class="nav soon">Sales</span>
+    <span class="nav soon">Purchases</span>
+    <div class="section">Team</div>
+    <span class="nav soon">My day</span>
+    <span class="nav soon">Daily checks</span>
+  </nav>
+  <main>
+    <div class="top">
+      <span class="proto">Prototype · example data, nothing is saved</span>
+      <div class="grow"></div>
+      <span class="env">Test database</span>
+      <span style="color:var(--muted)">Joseph</span>
+      <div class="avatar" aria-hidden="true">J</div>
+    </div>
+    <div class="page" id="page"></div>
+  </main>
+</div>
+
+<script>
+{
+const DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+// ---- Example setup (the usual numbers)
+const resources=[
+  {id:1,name:'Kitchen staff',kind:'staff',units:3,hours:8,days:'12345'},
+  {id:2,name:'Packing staff',kind:'staff',units:2,hours:7.5,days:'12345'},
+  {id:3,name:'Combi ovens',kind:'machine',units:2,hours:7.5,days:'12345'},
+  {id:4,name:'Bratt pan',kind:'machine',units:1,hours:8,days:'12345'},
+  {id:5,name:'Blast chiller',kind:'machine',units:1,hours:12,days:'12345'},
+];
+const dishes=[
+  {id:1,name:'Chicken soup',batch:80,usual:400,m:{1:90,2:60,4:120,5:60}},
+  {id:2,name:'Roast chicken & potatoes',batch:48,usual:480,m:{1:120,2:75,3:150,5:90}},
+  {id:3,name:'Beef stew',batch:60,usual:300,m:{1:150,2:60,4:180,5:90}},
+  {id:4,name:'Salmon & greens',batch:40,usual:320,m:{1:90,2:60,3:60,5:60}},
+  {id:5,name:'Vegetable lasagne',batch:36,usual:360,m:{1:180,2:60,3:120,5:60}},
+  {id:6,name:'Schnitzel & rice',batch:50,usual:350,m:{1:200,2:60,3:90,5:60}},
+];
+const defHours=(r,d)=>r.days.includes(String(d))?r.units*r.hours:0;
+// ---- Example weeks
+const weeks=[
+  {id:3,start:'2026-12-07',status:'draft',notes:'Extra roast chicken for the Chanukah order. Micky off Thursday. Oven service Tuesday morning.',hours:{},portions:{}},
+  {id:2,start:'2026-11-30',status:'locked',notes:'Normal week.',lockedBy:'Joseph',lockedAt:'27 Nov 2026, 16:40',hours:{},portions:{}},
+  {id:1,start:'2026-11-23',status:'locked',notes:'',lockedBy:'Faigy',lockedAt:'20 Nov 2026, 11:05',hours:{},portions:{}},
+];
+for(const w of weeks){for(const r of resources)for(let d=1;d<=7;d++)w.hours[r.id+':'+d]=defHours(r,d);for(const x of dishes)w.portions[x.id]=x.usual}
+const w3=weeks[0];w3.hours['1:4']=16;w3.hours['3:2']=7.5;w3.portions[2]=600;
+
+// ---- Capacity maths (same as the real build will use)
+const batchesFor=(p,b)=>p>0?Math.ceil(p/b-1e-9):0;
+function plan(w){
+  const rs=resources.filter(r=>!r.off),ds=dishes.filter(d=>!d.off);
+  const per=(d,r)=>d.m[r.id]||0;
+  const b=new Map(ds.map(d=>[d.id,batchesFor(w.portions[d.id]??0,d.batch)]));
+  const loads=rs.map(r=>{let avail=0;for(let d=1;d<=7;d++)avail+=w.hours[r.id+':'+d]??defHours(r,d);
+    const need=ds.reduce((s,d)=>s+b.get(d.id)*per(d,r),0)/60;
+    return {r,avail,need,load:need===0?0:avail<=0?Infinity:need/avail}});
+  const worst=loads.reduce((a,l)=>l.load>(a?.load??0)?l:a,null);
+  // Trim whole batches until everything fits: always from the team/machine that is most over,
+  // taking from the dish that uses it and has been cut least so far. Dishes that don't use it are untouched.
+  const fit=new Map(b);const used=new Map(loads.map(l=>[l.r.id,l.need*60]));
+  for(let guard=0;guard<10000;guard++){
+    const over=loads.filter(l=>used.get(l.r.id)>l.avail*60+1e-6).sort((a,c)=>used.get(c.r.id)/c.avail-used.get(a.r.id)/a.avail)[0];
+    if(!over)break;
+    const pick=ds.filter(d=>fit.get(d.id)>0&&per(d,over.r)>0).sort((a,c)=>fit.get(c.id)/b.get(c.id)-fit.get(a.id)/b.get(a.id)||per(c,over.r)-per(a,over.r))[0];
+    if(!pick)break;
+    fit.set(pick.id,fit.get(pick.id)-1);for(const l of loads)used.set(l.r.id,used.get(l.r.id)-per(pick,l.r));
+  }
+  const left=new Map(loads.map(l=>[l.r.id,Math.max(0,l.avail*60-ds.reduce((s,d)=>s+fit.get(d.id)*per(d,l.r),0))]));
+  const rows=ds.map(d=>{const want=w.portions[d.id]??0,bt=b.get(d.id),f=fit.get(d.id);
+    let ex=Infinity;for(const r of rs){const m=per(d,r);if(m>0)ex=Math.min(ex,Math.floor(left.get(r.id)/m+1e-9))}
+    if(!isFinite(ex))ex=0;
+    const limit=rs.filter(r=>per(d,r)>0).sort((a,c)=>left.get(a.id)/per(d,a)-left.get(c.id)/per(d,c))[0];
+    return {d,want,bt,can:f>=bt?want:f*d.batch,extra:ex*d.batch,limit}});
+  const want=rows.reduce((t,r)=>t+r.want,0),can=rows.reduce((t,r)=>t+r.can,0);
+  return {loads,rows,frac:want>0?can/want:1,worst:worst&&worst.load>0?worst:null};
+}
+
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=(x,dp=1)=>isFinite(x)?x.toLocaleString('en-GB',{maximumFractionDigits:dp}):'–';
+const pct=x=>isFinite(x)?Math.round(x*100)+'%':'No time';
+const tone=l=>l>1?'red':l>0.9?'orange':'green';
+const fdate=s=>new Date(s+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+const status=w=>w.status==='locked'?'<span class="pill green">Locked</span>':'<span class="pill orange">Draft</span>';
+const page=document.getElementById('page');
+
+// ---- Week list
+function viewWeeks(){
+  page.innerHTML=`
+  <div class="head"><div><h1>Production planning</h1><p class="sub">What can we make next week, given our staff, machines and dishes?</p></div>
+    <a class="btn ghost" href="#setup">Staff, machines &amp; dishes</a></div>
+  <section class="card"><div class="card-h"><h2>Plan a week</h2></div>
+    <form class="card-b" id="newweek" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+      <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)">Week starting (Monday)<input type="date" id="ws" value="2026-12-14"></label>
+      <button class="btn" type="submit">Start plan</button>
+      <span class="note">Starts with your usual hours and usual portions. Adjust them for that week.</span>
+    </form></section>
+  <section class="card scroll"><table><thead><tr><th>Week starting</th><th>Status</th><th>Fits</th><th>Notes</th></tr></thead><tbody>
+  ${weeks.map(w=>{const p=plan(w);return `<tr><td style="white-space:nowrap"><a href="#week-${w.id}">${fdate(w.start)}</a></td><td>${status(w)}</td>
+    <td><span class="pill ${p.frac>=1?'green':'red'}">${p.frac>=1?'All of it':pct(p.frac)}</span></td><td style="color:var(--muted)">${esc(w.notes)}</td></tr>`}).join('')}
+  </tbody></table></section>`;
+  document.getElementById('newweek').onsubmit=e=>{e.preventDefault();
+    const s=document.getElementById('ws').value;let w=weeks.find(x=>x.start===s);
+    if(!w){w={id:Math.max(...weeks.map(x=>x.id))+1,start:s,status:'draft',notes:'',hours:{},portions:{}};
+      for(const r of resources)for(let d=1;d<=7;d++)w.hours[r.id+':'+d]=defHours(r,d);for(const x of dishes)w.portions[x.id]=x.usual;
+      weeks.unshift(w);weeks.sort((a,b)=>b.start.localeCompare(a.start))}
+    location.hash='week-'+w.id};
+}
+
+// ---- One week
+function viewWeek(w){
+  const ed=w.status==='draft';
+  page.innerHTML=`
+  <div class="head"><div><p class="crumb"><a href="#weeks">Production planning</a></p>
+    <h1>Week of ${fdate(w.start)} ${status(w)}</h1></div>
+    <div style="display:flex;gap:8px">${ed?'<button class="btn ghost" id="reset">Back to usual</button><button class="btn" id="lock">Lock plan</button>':'<button class="btn ghost" id="unlock">Edit</button>'}</div></div>
+  ${ed?'':`<p class="note">Locked ${esc(w.lockedAt)} by ${esc(w.lockedBy)}. Click Edit to unlock. Every change and lock is in the audit log.</p>`}
+  <div class="tiles" id="tiles"></div>
+  <section class="card"><div class="card-h"><h2>How busy each team and machine is</h2><span class="small">Line = all the hours available that week</span></div>
+    <div class="card-b meters" id="meters"></div></section>
+  <section class="card scroll"><div class="card-h"><h2>Dishes</h2><span class="small">Change portions and everything updates</span></div>
+    <table><thead><tr><th>Dish</th><th class="n">Portions wanted</th><th class="n">Batches</th><th class="n">Can make</th><th class="n">Room for extra</th><th>Held back by</th></tr></thead><tbody id="dish"></tbody></table></section>
+  <section class="card scroll"><div class="card-h"><h2>Hours available this week</h2><span class="small">Staff = people × hours on shift. Machines = machines × hours running</span></div>
+    <table><thead><tr><th>Team / machine</th>${DAYS.map(d=>`<th class="n">${d}</th>`).join('')}<th class="n">Total</th></tr></thead><tbody id="hrs"></tbody></table></section>
+  <section class="card"><div class="card-b"><label style="display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)">Notes
+    <input id="notes" value="${esc(w.notes)}" ${ed?'':'disabled'} placeholder="e.g. Micky off Thursday, oven service Tuesday" style="width:100%"></label></div></section>
+  <details class="how"><summary>How the numbers are worked out</summary><ol>
+    <li>Portions wanted ÷ portions per batch, rounded up = batches.</li>
+    <li>Batches × minutes per batch on each team or machine = hours needed.</li>
+    <li>Hours needed ÷ hours available = how busy it is. Over 100% means it doesn't fit.</li>
+    <li>If anything is over 100%, whole batches are taken off the dishes that use it, a little from each in turn, until it fits. Dishes that don't use it are left alone. What's left is “Can make”.</li>
+    <li>“Room for extra” = how much more of that one dish fits in the time left over. “Held back by” = which team or machine runs out first for it.</li>
+  </ol></details>`;
+  const hrs=document.getElementById('hrs');
+  hrs.innerHTML=resources.filter(r=>!r.off).map(r=>`<tr><td style="white-space:nowrap">${esc(r.name)}<div class="small">${r.kind==='staff'?'Staff':'Machine'} · usually ${num(r.units)} × ${num(r.hours)} h</div></td>
+    ${DAYS.map((_,i)=>{const k=r.id+':'+(i+1);return `<td class="n" style="padding-left:4px;padding-right:4px"><input class="num" data-h="${k}" inputmode="decimal" value="${w.hours[k]}" ${ed?'':'disabled'}></td>`}).join('')}
+    <td class="n" data-tot="${r.id}"></td></tr>`).join('');
+  const dish=document.getElementById('dish');
+  dish.innerHTML=dishes.filter(d=>!d.off).map(d=>`<tr data-d="${d.id}"><td>${esc(d.name)}<div class="small">${num(d.batch)} per batch</div></td>
+    <td class="n"><input class="num wide" data-p="${d.id}" inputmode="decimal" value="${w.portions[d.id]}" ${ed?'':'disabled'}></td>
+    <td class="n" data-c="bt"></td><td class="n" data-c="can"></td><td class="n" data-c="ex"></td><td data-c="lim"></td></tr>`).join('');
+  const update=()=>{
+    const p=plan(w);
+    document.getElementById('tiles').innerHTML=`
+      <div class="card tile"><div class="k">Fits this week</div><div class="v"><span class="pill ${p.frac>=1?'green':'red'}" style="font-size:20px">${p.frac>=1?'All of it':pct(p.frac)+' of portions'}</span></div>
+        <div class="d">${p.frac>=1?'Everything wanted can be made':'Add hours to '+esc(p.worst.r.name)+', or plan fewer of the dishes it holds back'}</div></div>
+      <div class="card tile"><div class="k">Busiest</div><div class="v">${p.worst?esc(p.worst.r.name):'–'}</div><div class="d">${p.worst?pct(p.worst.load)+' of its hours':'Nothing planned yet'}</div></div>
+      <div class="card tile"><div class="k">Portions</div><div class="v">${num(p.rows.reduce((s,r)=>s+r.can,0),0)} <span style="font-size:15px;color:var(--muted);font-weight:500">of ${num(p.rows.reduce((s,r)=>s+r.want,0),0)}</span></div><div class="d">Can make / wanted</div></div>`;
+    const max=Math.max(1.25,...p.loads.map(l=>isFinite(l.load)?l.load:1.25));
+    document.getElementById('meters').innerHTML=p.loads.map(l=>{const t=tone(l.load),wd=Math.min(100,(isFinite(l.load)?l.load:max)/max*100);
+      return `<div class="meter"><div class="nm">${esc(l.r.name)}<small>${num(l.need)} h needed of ${num(l.avail)} h</small></div>
+      <div class="track"><div class="fill ${t}" style="width:${wd}%"></div><div class="cap" style="left:${100/max}%"></div>${wd>12?`<span class="lbl">${pct(l.load)}</span>`:''}</div>
+      <div class="val"><span class="pill ${t}">${l.load>1?'Over by '+num(l.need-l.avail)+' h':num(Math.max(0,l.avail-l.need))+' h spare'}</span></div></div>`}).join('');
+    for(const r of p.rows){const tr=dish.querySelector(`[data-d="${r.d.id}"]`);
+      tr.querySelector('[data-c=bt]').textContent=r.bt;
+      tr.querySelector('[data-c=can]').innerHTML=`<span class="pill ${r.can>=r.want?'green':'red'}">${num(r.can,0)}</span>`;
+      tr.querySelector('[data-c=ex]').innerHTML=r.extra>0?'+'+num(r.extra,0):'<span style="color:var(--muted)">0</span>';
+      tr.querySelector('[data-c=lim]').textContent=r.limit?r.limit.name:'–'}
+    for(const r of resources.filter(r=>!r.off)){let t=0;for(let d=1;d<=7;d++)t+=w.hours[r.id+':'+d];hrs.querySelector(`[data-tot="${r.id}"]`).textContent=num(t)+' h'}
+    page.querySelectorAll('input[data-h],input[data-p]').forEach(i=>{
+      const usual=i.dataset.h?defHours(resources.find(r=>r.id==i.dataset.h.split(':')[0]),+i.dataset.h.split(':')[1]):dishes.find(d=>d.id==i.dataset.p).usual;
+      i.classList.toggle('changed',+i.value!==usual);i.title=+i.value!==usual?'Usual: '+usual:''});
+  };
+  page.oninput=e=>{const i=e.target,v=Math.max(0,Number(i.value)||0);
+    if(i.dataset.h)w.hours[i.dataset.h]=v;else if(i.dataset.p)w.portions[i.dataset.p]=v;else if(i.id==='notes')w.notes=i.value;update()};
+  const on=(id,f)=>{const b=document.getElementById(id);if(b)b.onclick=f};
+  on('lock',()=>{w.status='locked';w.lockedBy='Joseph';w.lockedAt=new Date().toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'});viewWeek(w)});
+  on('unlock',()=>{w.status='draft';viewWeek(w)});
+  on('reset',()=>{for(const r of resources)for(let d=1;d<=7;d++)w.hours[r.id+':'+d]=defHours(r,d);for(const x of dishes)w.portions[x.id]=x.usual;viewWeek(w)});
+  update();
+}
+
+// ---- Setup
+function viewSetup(){
+  page.innerHTML=`
+  <div><p class="crumb"><a href="#weeks">Production planning</a></p><h1>Staff, machines &amp; dishes</h1>
+    <p class="sub">The usual numbers. Each week's plan starts from these and can be adjusted for that week.</p></div>
+  <section class="card scroll"><div class="card-h"><h2>Teams and machines</h2><span class="small">Hours a day = units × hours, on working days</span></div>
+    <table><thead><tr><th>Name</th><th>Type</th><th class="n">Units</th><th class="n">Hours a day</th><th>Working days</th><th class="n">Hours a week</th></tr></thead><tbody id="res"></tbody></table></section>
+  <section class="card scroll"><div class="card-h"><h2>Dishes: what one batch uses</h2><span class="small">Minutes per batch. Staff minutes = person-minutes, so 2 people × 30 min = 60</span></div>
+    <table><thead><tr><th>Dish</th><th class="n">Per batch</th><th class="n">Usual a week</th>${resources.map(r=>`<th class="n">${esc(r.name)}</th>`).join('')}</tr></thead><tbody id="dsh"></tbody></table></section>
+  <p class="note">In the real version each row has a Save button, new rows can be added, and every change goes in the audit log. Later these times can come from recipes and past make orders instead of being typed in.</p>`;
+  const res=document.getElementById('res');
+  const draw=()=>{res.innerHTML=resources.map(r=>`<tr data-r="${r.id}"><td style="white-space:nowrap;font-weight:500">${esc(r.name)}</td>
+    <td>${r.kind==='staff'?'Staff':'Machine'}</td>
+    <td class="n"><input class="num" data-f="units" value="${r.units}" inputmode="decimal"></td>
+    <td class="n"><input class="num" data-f="hours" value="${r.hours}" inputmode="decimal"></td>
+    <td class="days">${DAYS.map((d,i)=>`<label><input type="checkbox" data-day="${i+1}" ${r.days.includes(String(i+1))?'checked':''}>${d.slice(0,2)}</label>`).join('')}</td>
+    <td class="n" data-wk></td></tr>`).join('');tot()};
+  const tot=()=>res.querySelectorAll('tr').forEach(tr=>{const r=resources.find(x=>x.id==tr.dataset.r);let t=0;for(let d=1;d<=7;d++)t+=defHours(r,d);tr.querySelector('[data-wk]').textContent=num(t)+' h'});
+  draw();
+  res.oninput=e=>{const tr=e.target.closest('tr'),r=resources.find(x=>x.id==tr.dataset.r);
+    if(e.target.dataset.f)r[e.target.dataset.f]=Math.max(0,Number(e.target.value)||0);
+    if(e.target.dataset.day)r.days=[...tr.querySelectorAll('[data-day]')].filter(c=>c.checked).map(c=>c.dataset.day).join('');tot()};
+  const dsh=document.getElementById('dsh');
+  dsh.innerHTML=dishes.map(d=>`<tr data-d="${d.id}"><td style="white-space:nowrap;font-weight:500">${esc(d.name)}</td>
+    <td class="n"><input class="num" data-f="batch" value="${d.batch}" inputmode="decimal"></td>
+    <td class="n"><input class="num" data-f="usual" value="${d.usual}" inputmode="decimal"></td>
+    ${resources.map(r=>`<td class="n" style="padding-left:4px;padding-right:4px"><input class="num" data-m="${r.id}" value="${d.m[r.id]??''}" placeholder="–" inputmode="decimal"></td>`).join('')}</tr>`).join('');
+  dsh.oninput=e=>{const d=dishes.find(x=>x.id==e.target.closest('tr').dataset.d),v=Math.max(0,Number(e.target.value)||0);
+    if(e.target.dataset.f)d[e.target.dataset.f]=e.target.dataset.f==='batch'?Math.max(1,v):v;else d.m[e.target.dataset.m]=v};
+}
+
+function route(){
+  const h=location.hash.slice(1)||'week-3';page.oninput=null;
+  const m=h.match(/^week-(\d+)$/);const w=m&&weeks.find(x=>x.id==m[1]);
+  if(w)viewWeek(w);else if(h==='setup')viewSetup();else viewWeeks();
+  window.scrollTo(0,0);
+}
+addEventListener('hashchange',route);route();
+}
+</script>
