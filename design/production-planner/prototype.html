@@ -96,6 +96,43 @@ details.how li{margin-bottom:4px}
 .link{background:none;border:0;padding:0;color:var(--blue);font:inherit;font-size:13px;cursor:pointer;text-decoration:underline}
 input.txt{width:170px}
 select.sel{height:34px}
+.calbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--field);background:var(--card);color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
+.chip i{width:10px;height:10px;border-radius:3px;background:var(--c)}
+.chip.on{border-color:var(--c);box-shadow:inset 0 0 0 1px var(--c);font-weight:600}
+.calwrap{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;align-items:start}
+.orders{max-height:900px;overflow:auto}
+.ord{border-top:1px solid var(--line);padding:12px 16px;border-left:4px solid var(--c)}
+.ord-h{display:flex;flex-direction:column;gap:3px;margin-bottom:8px}
+.ord-h b{color:var(--c);font-size:15px}
+.ord-h .pill{align-self:flex-start}
+.mo{display:flex;gap:10px;align-items:flex-start;padding:7px 8px;border:1px solid color-mix(in srgb,var(--c) 45%,var(--line));border-radius:8px;margin-top:6px;background:color-mix(in srgb,var(--c) 7%,var(--card));font-size:13px}
+.mo.fin{background:color-mix(in srgb,var(--c) 22%,var(--card))}
+.mo .no{font-size:11px;font-weight:600;background:var(--card);border:1px solid var(--line);border-radius:4px;padding:1px 5px;white-space:nowrap;margin-top:1px}
+.warn{color:var(--orange);font-weight:600}
+.cal{overflow:hidden}
+.calinfo{padding:10px 16px;border-bottom:1px solid var(--line);font-size:13px;border-left:4px solid var(--c,transparent);min-height:41px}
+.calscroll{overflow-x:auto}
+.calgrid{position:relative}
+.calhead,.calrow{display:flex}
+.lab0{flex:0 0 150px;width:150px;padding:8px 12px;position:sticky;left:0;background:var(--card);z-index:2;border-right:1px solid var(--line);display:flex;flex-direction:column;justify-content:center}
+.calhead .lab0{color:var(--muted);font-size:13px}
+.dayh{border-right:1px solid var(--line);padding:8px 0 0 6px;font-size:13px}
+.dayh.due b{color:var(--red)}
+.ticks{position:relative;height:18px;font-size:11px;color:var(--muted)}
+.ticks span{position:absolute;top:2px}
+.calsec{padding:6px 12px;background:var(--row);font-size:13px;font-weight:600;color:var(--muted);position:sticky;left:0}
+.calrow{border-top:1px solid var(--row);height:52px}
+.calrow .lab0 .small{font-size:12px}
+.lane{position:relative;background-image:repeating-linear-gradient(90deg,transparent 0 calc(var(--dw,260px) - 1px),var(--line) calc(var(--dw,260px) - 1px) var(--dw,260px))}
+.blk{position:absolute;top:7px;height:38px;border-radius:6px;border:2px solid var(--c);background:color-mix(in srgb,var(--c) 14%,var(--card));color:var(--ink);font:inherit;font-size:12px;display:flex;align-items:center;gap:5px;padding:0 5px;overflow:hidden;white-space:nowrap;cursor:pointer;text-align:left}
+.blk.cook{background:color-mix(in srgb,var(--c) 30%,var(--card))}
+.blk.final{background:var(--c);color:#fff}
+.blk .no{font-size:11px;font-weight:700;background:var(--card);color:var(--ink);border-radius:3px;padding:0 4px}
+.blk .tx{overflow:hidden;text-overflow:ellipsis}
+.blk.sel{outline:3px solid var(--ink);outline-offset:1px;z-index:1}
+.blk.dim{opacity:.18}
+@media (max-width:1000px){.calwrap{grid-template-columns:minmax(0,1fr)}.orders{max-height:none}}
 @media (prefers-reduced-motion:reduce){.fill{transition:none}}
 @media (max-width:760px){.app{flex-direction:column}.side{flex:none;flex-direction:row;flex-wrap:wrap;padding:8px max(16px,env(safe-area-inset-left,0px))}.section,.brand,.nav.soon{display:none}.top,.page{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}.card-h .small{flex-basis:100%}.meter{grid-template-columns:1fr 90px}.meter .track{grid-column:1/-1;grid-row:2}th,td{padding:8px 8px}}
 </style>
@@ -128,43 +165,43 @@ select.sel{height:34px}
 <script>
 {
 const DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
-// ---- Teams and machines (the usual numbers)
+// ---- Teams and machines (the usual numbers). Names match Katana's operators and equipment.
 const resources=[
-  {id:1,name:'Kitchen staff',kind:'staff',units:2,hours:8,days:'12345'},
-  {id:2,name:'Packing staff',kind:'staff',units:1,hours:7.5,days:'12345'},
-  {id:3,name:'Combi oven',kind:'machine',units:1,hours:4.5,days:'12345'},
-  {id:4,name:'Bratt pan',kind:'machine',units:1,hours:4,days:'12345'},
-  {id:5,name:'Blast chiller',kind:'machine',units:1,hours:4,days:'12345'},
+  {id:1,name:'Kitchen staff',kind:'staff',units:5,hours:9,days:'12345'},
+  {id:3,name:'iCombi',kind:'machine',units:2,hours:9,days:'12345'},
+  {id:4,name:'iVario',kind:'machine',units:2,hours:9,days:'12345'},
+  {id:5,name:'Blast chiller',kind:'machine',units:1,hours:9,days:'12345'},
 ];
-const K=1,P=2,OV=3,BR=4,CH=5;
+const K=1,OV=3,VA=4,CH=5;
 // ---- Recipes: sub-recipes, each with hands-on tasks and machine steps
 // task: minutes per `per` portions (+ setup once per production run), done by a team
 // step: a machine that takes `cap` portions per cycle, for `min` minutes per cycle
-const T=(name,team,setup,min,per)=>({name,team,setup,min,per});
-const S=(res,cap,min)=>({res,cap,min});
+// Prep times, plate and pack times are the ones on next week's Katana MOs. Machine loads are examples to replace.
+const T=(name,team,setup,min,per,who)=>({name,team,setup,min,per,who});
+const S=(res,cap,min,load)=>({res,cap,min,load});
 const dishes=[
-  {id:1,name:'Chicken soup',usual:400,subs:[
-    {name:'Chicken soup base',tasks:[T('Prep veg',K,15,60,100),T('Joint chicken',K,0,50,100)],steps:[S(BR,200,150),S(CH,400,90)]},
-    {name:'Pack',tasks:[T('Ladle & seal',P,10,45,100)],steps:[]}]},
-  {id:2,name:'Roast chicken & potatoes',usual:480,subs:[
-    {name:'Roast chicken',tasks:[T('Season & tray up',K,10,50,60)],steps:[S(OV,96,75),S(CH,300,90)]},
-    {name:'Roast potatoes',tasks:[T('Peel & cut',K,10,60,100)],steps:[S(OV,150,45)]},
-    {name:'Pack',tasks:[T('Assemble & seal',P,10,60,100)],steps:[]}]},
-  {id:3,name:'Beef stew',usual:300,subs:[
-    {name:'Beef stew',tasks:[T('Dice & brown',K,15,90,100)],steps:[S(BR,150,180),S(CH,300,90)]},
-    {name:'Pack',tasks:[T('Ladle & seal',P,10,45,100)],steps:[]}]},
-  {id:4,name:'Salmon & greens',usual:320,subs:[
-    {name:'Salmon fillet',tasks:[T('Portion & season',K,10,30,40),T('Tray up',K,5,20,40)],steps:[S(OV,240,40),S(CH,360,90)]},
-    {name:'Greens',tasks:[T('Wash & trim',K,5,20,50)],steps:[S(BR,400,20)]},
-    {name:'Pack',tasks:[T('Assemble & seal',P,10,52,100)],steps:[]}]},
-  {id:5,name:'Vegetable lasagne',usual:360,subs:[
-    {name:'Tomato & veg sauce',tasks:[T('Chop veg',K,15,60,100)],steps:[S(BR,300,60)]},
-    {name:'Build lasagne trays',tasks:[T('Layer trays',K,10,90,100)],steps:[S(OV,72,50),S(CH,300,90)]},
-    {name:'Pack',tasks:[T('Portion & seal',P,10,52,100)],steps:[]}]},
-  {id:6,name:'Schnitzel & rice',usual:350,subs:[
-    {name:'Schnitzel',tasks:[T('Bash & crumb',K,15,140,100)],steps:[S(OV,120,25),S(CH,300,90)]},
-    {name:'Rice',tasks:[T('Wash rice',K,5,10,100)],steps:[S(BR,400,30)]},
-    {name:'Pack',tasks:[T('Assemble & seal',P,10,52,100)],steps:[]}]},
+  {id:1,name:'Moroccan Salmon',colour:'#2b6cb0',usual:900,so:'SO-301/1',due:2,subs:[
+    {name:'Moroccan Salmon batch',mo:'MO-1507',amt:'135 kg',tasks:[T('Prep',K,65,0,100)],steps:[S(OV,240,40,'15 trays × 16 slices'),S(CH,480,90,'30 trays')]},
+    {name:'Moroccan Sauce batch',mo:'MO-1509',amt:'135 kg',tasks:[T('Prep',K,60,0,100)],steps:[S(VA,900,45,'one pan')]},
+    {name:'Basmati rice',mo:'MO-1510',amt:'162 kg',tasks:[T('Prep',K,19,0,100)],steps:[S(OV,210,35,'15 trays × 14 portions')]},
+    {name:'Plate & pack',mo:'SO-301/1',final:true,tasks:[T('Plate',K,0,50,100),T('Pack',K,0,27,100)],steps:[]}]},
+  {id:2,name:'Chicken Goujons',colour:'#c77c02',usual:600,so:'SO-301/3',due:2,subs:[
+    {name:'Goujon strips batch',mo:'MO-1518',amt:'96 kg',tasks:[T('Prep',K,95,0,100)],steps:[S(OV,160,25,'10 trays × 16'),S(CH,480,90,'30 trays')]},
+    {name:'Sautéed sweet potato',mo:'MO-1522',amt:'60 kg',tasks:[T('Prep',K,60,0,100)],steps:[S(OV,300,35,'15 trays × 20')]},
+    {name:'Sautéed potato',mo:'MO-1524',amt:'60 kg',tasks:[T('Prep',K,133,0,100)],steps:[S(OV,300,35,'15 trays × 20')]},
+    {name:'Honey glazed carrots',mo:'MO-1525',amt:'48 kg',tasks:[T('Prep',K,24,0,100)],steps:[S(VA,600,30,'one pan')]},
+    {name:'Plate & pack',mo:'SO-301/3',final:true,tasks:[T('Plate',K,0,80,100,'Jorgina'),T('Pack',K,0,27,100)],steps:[]}]},
+  {id:3,name:'Fish Fingers',colour:'#c53030',usual:600,so:'SO-301/2',due:4,subs:[
+    {name:'Fish finger pane',mo:'MO-1511',amt:'90 kg',tasks:[T('Prep',K,185,0,100)],steps:[S(OV,200,20,'10 trays × 20'),S(CH,480,90,'30 trays')]},
+    {name:'Sautéed potato',mo:'MO-1515',amt:'108 kg',tasks:[T('Prep',K,133,0,100)],steps:[S(OV,300,35,'15 trays × 20')]},
+    {name:'Tartare sauce',mo:'MO-1516',amt:'18 kg',tasks:[T('Prep',K,54,0,100)],steps:[]},
+    {name:'Honey glazed carrots',mo:'MO-1517',amt:'48 kg',tasks:[T('Prep',K,24,0,100)],steps:[S(VA,600,30,'one pan')]},
+    {name:'Plate & pack',mo:'SO-301/2',final:true,tasks:[T('Plate',K,0,80,100),T('Pack',K,0,27,100)],steps:[]}]},
+  {id:4,name:'Braised Beef',colour:'#6b46c1',usual:300,so:'SO-301/4',due:4,subs:[
+    {name:'Pot roast batch',mo:'MO-1526',amt:'39 kg',tasks:[T('Prep',K,150,0,100)],steps:[S(VA,150,180,'one pan'),S(CH,480,90,'30 trays')]},
+    {name:'Onion gravy',mo:'MO-1528',amt:'36 kg',tasks:[T('Prep',K,60,0,100)],steps:[S(VA,400,60,'one pan')]},
+    {name:'Mashed potatoes',mo:'MO-1531',amt:'60 kg',tasks:[T('Prep',K,90,0,100,'Mohand')],steps:[S(VA,300,40,'one pan')]},
+    {name:'Plate & pack',mo:'SO-301/4',final:true,tasks:[T('Plate',K,0,100,100),T('Pack',K,0,22,100)],steps:[]}]},
 ];
 const defHours=(r,d)=>r.days.includes(String(d))?r.units*r.hours:0;
 const resName=id=>resources.find(r=>r.id==id)?.name??'?';
@@ -197,13 +234,13 @@ function suggest(d,p){
 
 // ---- Example weeks
 const weeks=[
-  {id:3,start:'2026-12-07',status:'draft',notes:'Extra roast chicken for the Chanukah order. Micky off Thursday. Combi oven being serviced Tuesday.',hours:{},portions:{}},
+  {id:3,start:'2026-12-07',status:'draft',notes:'Micky off Thursday. One iCombi being serviced Tuesday.',hours:{},portions:{}},
   {id:2,start:'2026-11-30',status:'locked',notes:'Normal week.',lockedBy:'Joseph',lockedAt:'27 Nov 2026, 16:40',hours:{},portions:{}},
   {id:1,start:'2026-11-23',status:'locked',notes:'',lockedBy:'Faigy',lockedAt:'20 Nov 2026, 11:05',hours:{},portions:{}},
 ];
 const fillWeek=w=>{for(const r of resources)for(let d=1;d<=7;d++)w.hours[r.id+':'+d]=defHours(r,d);for(const x of dishes)w.portions[x.id]=x.usual};
 weeks.forEach(fillWeek);
-const w3=weeks[0];w3.hours['1:4']=8;w3.hours['3:2']=0;w3.portions[2]=600;w3.portions[4]=600;
+const w3=weeks[0];w3.hours['1:4']=36;w3.hours['3:2']=9;
 
 // ---- Week capacity: add up every dish's time, trim where a team/machine is over
 // Trim/extend in whole cycles of the smallest machine step on that resource (or any machine step; 10 portions if none)
@@ -248,7 +285,7 @@ const fdate=s=>new Date(s+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'sho
 const status=w=>w.status==='locked'?'<span class="pill green">Locked</span>':'<span class="pill orange">Draft</span>';
 const fillbar=(c,last)=>c?`<span class="fillbar" title="Last cycle ${pct(last)} full">${Array.from({length:Math.min(c,8)},(_,i)=>i<c-1||last>=0.999?'<i></i>':`<i class="part"><b style="width:${last*100}%"></b></i>`).join('')}${c>8?' …':''}</span>`:'';
 const page=document.getElementById('page');
-const tabs=on=>`<nav class="tabs"><a href="#weeks" class="${on==='weeks'?'on':''}">Week plans</a><a href="#recipes" class="${on==='recipes'?'on':''}">Recipe times</a><a href="#setup" class="${on==='setup'?'on':''}">Teams &amp; machines</a></nav>`;
+const tabs=on=>`<nav class="tabs"><a href="#calendar" class="${on==='calendar'?'on':''}">Calendar</a><a href="#weeks" class="${on==='weeks'?'on':''}">Week plans</a><a href="#recipes" class="${on==='recipes'?'on':''}">Recipe times</a><a href="#setup" class="${on==='setup'?'on':''}">Teams &amp; machines</a></nav>`;
 const tipText=t=>`Make <b>${num(t.up,0)}</b> to fill the last ${esc(resName(t.step.st.res).toLowerCase())} cycle for ${esc(t.step.sub.name.toLowerCase())} (now ${pct(t.step.last)} full). ${t.extraMachines.length?'Also needs '+t.extraMachines.join(', ')+'.':'No extra machine time.'} About ${hm(t.staff)} more hands-on work.`;
 
 // ---- Week list
@@ -350,7 +387,7 @@ function viewRecipes(){
 
 // ---- One recipe: sub-recipes, tasks, machine steps, and a batch-size calculator
 function viewRecipe(d){
-  let p=d.id===4?600:d.usual;
+  let p=d.usual;
   const draw=()=>{
     const t=dishTime(d,p),tip=suggest(d,p);
     const staff=resources.filter(r=>r.kind==='staff'),mach=resources.filter(r=>r.kind==='machine'&&t.mins[r.id]);
@@ -416,12 +453,106 @@ function viewSetup(){
     if(e.target.dataset.day)r.days=[...tr.querySelectorAll('[data-day]')].filter(c=>c.checked).map(c=>c.dataset.day).join('');tot()};
 }
 
+// ---- Production calendar: next week's Katana MOs, split into machine batches, laid out per person and machine
+const STAFF=['Jorgina','Mohand','Ali','Abdul','Yosef','Micky'];
+const AUTO_STAFF=STAFF.filter(s=>s!=='Micky'); // Micky runs the kitchen: not auto-booked
+const RESERVED=[...new Set(dishes.flatMap(d=>d.subs.flatMap(s=>s.tasks.map(t=>t.who)).filter(Boolean)))];
+const EQUIP={[VA]:['iVario 1','iVario 2'],[OV]:['iCombi 1','iCombi 2'],[CH]:['Blast chiller']};
+const DAYLEN=540,START=7,CAL_DAYS=['Mon 7','Tue 8','Wed 9','Thu 10','Fri 11'];
+const clock=t=>{const d=Math.floor(t/DAYLEN),m=Math.round(t%DAYLEN)+START*60;return `${CAL_DAYS[Math.min(d,4)]?.split(' ')[0]??'Next week'} ${Math.floor(m/60)}:${String(m%60).padStart(2,'0')}`};
+const short=mo=>mo.replace('MO-','').replace('SO-','');
+function schedule(){
+  // Each person and machine keeps a list of booked times; a job goes in the earliest gap that fits it.
+  const busyOf={};[...STAFF,...Object.values(EQUIP).flat()].forEach(r=>busyOf[r]=[]);
+  const slot=(r,ready,dur)=>{let t=ready;for(const [a,b] of busyOf[r]){if(t+dur<=a+1e-6)break;if(b>t)t=b}return t};
+  const book=(r,start,dur,info)=>{busyOf[r].push([start,start+dur]);busyOf[r].sort((x,y)=>x[0]-y[0]);blocks.push({row:r,start,end:start+dur,...info});return start+dur};
+  const blocks=[],result=[];
+  // earliest start wins; on a tie, the person with the least booked so far (people Katana names on a step are kept for it)
+  const load=r=>busyOf[r].reduce((x,[a,b])=>x+b-a,0)+(RESERVED.includes(r)?600:0);
+  const best=(pool,ready,dur)=>pool.reduce((a,r)=>{const t=slot(r,ready,dur);return t<a.t-1e-6||(Math.abs(t-a.t)<1e-6&&load(r)<load(a.r))?{r,t}:a},{r:null,t:Infinity});
+  const person=(ready,dur,who,info)=>{const b=best(who?[who]:AUTO_STAFF,ready,dur);return book(b.r,b.t,dur,info)};
+  const machine=(res,ready,dur,info)=>{const b=best(EQUIP[res],ready,dur);return book(b.r,b.t,dur,info)};
+  for(const d of [...dishes].sort((a,b)=>a.due-b.due)){
+    const q=d.usual,outs={};
+    for(const s of d.subs.filter(s=>!s.final)){
+      let t=0;
+      for(const x of s.tasks)t=person(t,x.setup+x.min*q/x.per,x.who,{d,s,label:x.name,kind:'prep',qty:q});
+      let prev=[{end:t,cum:q}];
+      s.steps.forEach((st,si)=>{
+        const n=cyclesFor(q,st.cap),out=[];
+        for(let c=0;c<n;c++){const need=Math.min((c+1)*st.cap,q),ready=prev.find(o=>o.cum>=need-1e-6).end,qty=Math.min(st.cap,q-c*st.cap);
+          out.push({end:machine(st.res,ready,st.min,{d,s,label:resName(st.res)==='Blast chiller'?'Chill':'Cook',kind:'cook',qty,batch:`${c+1}/${n}`,fill:qty/st.cap}),cum:need});}
+        prev=out;});
+      outs[s.name]=prev;
+    }
+    const subs=d.subs.filter(s=>!s.final),main=outs[subs[0].name];
+    const others=Math.max(0,...subs.slice(1).map(s=>outs[s.name].at(-1).end));
+    const fin=d.subs.find(s=>s.final);let finish=0,prevCum=0;
+    main.forEach((o,i)=>{const bq=o.cum-prevCum;prevCum=o.cum;let t=Math.max(o.end,others);
+      for(const x of fin.tasks)t=person(t,x.setup*(i===0)+x.min*bq/x.per,x.who,{d,s:fin,label:x.name,kind:'final',qty:bq,batch:`${i+1}/${main.length}`});
+      finish=Math.max(finish,t)});
+    result.push({d,finish,late:finish>d.due*DAYLEN+1e-6});
+  }
+  return {blocks,result};
+}
+let calZoom=1,calZoomPrev=1,calSel=null,calDish=null;
+function viewCalendar(){
+  const sl=page.querySelector('.calscroll')?.scrollLeft||0;
+  const {blocks,result}=schedule();
+  const dayW=260*calZoom,W=dayW*5,X=t=>t/DAYLEN*dayW;
+  const rows=[{h:'Staff, 7am to 4pm'},...STAFF.map(s=>({r:s})),{h:'Equipment'},...Object.values(EQUIP).flat().map(s=>({r:s}))];
+  const busy=r=>blocks.filter(b=>b.row===r).reduce((t,b)=>t+b.end-b.start,0);
+  const late=result.filter(r=>r.late);
+  const seg=b=>{const out=[];let s=b.start;while(s<b.end-1e-6){const e=Math.min(b.end,(Math.floor(s/DAYLEN+1e-9)+1)*DAYLEN);out.push([s,e]);s=e}return out};
+  const sel=calSel!=null?blocks[calSel]:null;
+  page.innerHTML=`
+  <div><h1>Production planning</h1><p class="sub">Next week's make orders from Katana, split into oven and chiller batches, on one calendar.</p></div>${tabs('calendar')}
+  <div class="tiles">
+    <div class="card tile"><div class="k">Week of 7 Dec</div><div class="v">${dishes.length} orders</div><div class="d">${dishes.reduce((t,d)=>t+d.subs.length-1,0)} sub-recipe MOs from Katana</div></div>
+    <div class="card tile"><div class="k">Deliveries</div><div class="v"><span class="pill ${late.length?'red':'green'}" style="font-size:18px">${late.length?late.length+' late':'All on time'}</span></div><div class="d">${late.length?late.map(r=>esc(r.d.name)).join(', '):'Everything is ready the day before delivery'}</div></div>
+    <div class="card tile"><div class="k">Busiest person</div><div class="v">${(()=>{const b=AUTO_STAFF.map(s=>[s,busy(s)]).sort((a,c)=>c[1]-a[1])[0];return esc(b[0])+' <span style="font-size:15px;color:var(--muted);font-weight:500">'+hm(b[1])+'</span>'})()}</div><div class="d">of ${hm(DAYLEN*5)} on shift</div></div>
+  </div>
+  <div class="calbar">
+    <button class="btn ghost sm" id="zoom">${calZoom>1?'Zoom out':'Zoom in'}</button>
+    ${dishes.map(d=>`<button class="chip ${calDish===d.id?'on':''}" data-dish="${d.id}" style="--c:${d.colour}"><i></i>${esc(d.name)}</button>`).join('')}
+    ${calDish?'<button class="link" id="allD">Show all</button>':''}
+  </div>
+  <div class="calwrap">
+    <aside class="card orders">
+      <div class="card-h"><h2>Orders from Katana</h2></div>
+      ${result.map(({d,finish,late})=>`<div class="ord" style="--c:${d.colour}">
+        <div class="ord-h"><b>${esc(d.name)}</b><span class="small">${esc(d.so)} · ${num(d.usual,0)} meals · due ${CAL_DAYS[d.due]}, 8:00</span>
+        <span class="pill ${late?'red':'green'}">${late?'Late: ready '+clock(finish):'Ready '+clock(finish)}</span></div>
+        ${d.subs.map(s=>{const cyc=s.steps.map(st=>{const n=cyclesFor(d.usual,st.cap),last=(d.usual-(n-1)*st.cap)/st.cap;return `${esc(resName(st.res))} ${n}×${last<0.6?` <span class="warn">last ${pct(last)} full</span>`:''}`}).join(' · ');
+          return `<div class="mo ${s.final?'fin':''}"><span class="no">${esc(short(s.mo))}</span><div><div>${esc(s.name)}</div><div class="small">${s.amt?esc(s.amt)+' · ':''}${s.final?'plated in '+cyclesFor(d.usual,d.subs[0].steps.at(-1)?.cap??d.usual)+' batches':cyc||'prep only'}</div></div></div>`}).join('')}
+      </div>`).join('')}
+      <p class="note" style="padding:12px 16px">Batch sizes come from <a href="#recipes">Recipe times</a>. Change a load there and the calendar re-plans.</p>
+    </aside>
+    <section class="card cal">
+      ${sel?`<div class="calinfo" style="--c:${sel.d.colour}"><b>${esc(sel.d.name)}</b> · ${esc(sel.s.name)} (${esc(sel.s.mo)}) · ${esc(sel.label)}${sel.batch?' batch '+sel.batch:''} · ${num(sel.qty,0)} portions${sel.fill!=null&&sel.fill<0.999?` <span class="warn">${pct(sel.fill)} full</span>`:''} · ${esc(sel.row)} · ${clock(sel.start)} to ${clock(sel.end)} <button class="link" id="closeSel">Close</button></div>`:'<div class="calinfo muted">Tap a block to see what it is. Tap a dish above to pick it out.</div>'}
+      <div class="calscroll"><div class="calgrid" style="width:${W+150}px">
+        <div class="calhead"><div class="lab0">Week of 7 Dec</div>${CAL_DAYS.map((n,i)=>{const due=dishes.filter(d=>d.due===i);return `<div class="dayh ${due.length?'due':''}" style="width:${dayW}px"><b>${n}${due.length?' · deliveries 8:00':''}</b><div class="ticks">${[7,9,11,13,15].map(h=>`<span style="left:${(h-START)/9*100}%">${h>12?h-12:h}</span>`).join('')}</div></div>`}).join('')}</div>
+        ${rows.map(r=>r.h?`<div class="calsec">${r.h}</div>`:`<div class="calrow"><div class="lab0"><b>${esc(r.r)}</b><span class="small">${r.r==='Micky'&&!busy(r.r)?'not auto-booked':busy(r.r)?hm(busy(r.r))+' this week':'free all week'}</span></div>
+          <div class="lane" style="width:${W}px">${blocks.map((b,i)=>b.row!==r.r?'':seg(b).map(([s,e])=>{const w=Math.max(4,X(e-s)-2);
+            return `<button class="blk ${b.kind} ${calSel===i?'sel':''} ${calDish&&calDish!==b.d.id?'dim':''}" data-b="${i}" style="left:${X(s)+1}px;width:${w}px;--c:${b.d.colour}" title="${esc(b.d.name+' · '+b.s.name+' · '+b.label+(b.batch?' '+b.batch:''))}">${w>34?`<span class="no">${esc(short(b.s.mo))}</span>`:''}${w>90?`<span class="tx">${esc(b.label+(b.batch?' '+b.batch:'')+' · '+(b.kind==='final'?b.d.name:b.s.name))}</span>`:''}</button>`}).join('')).join('')}</div></div>`).join('')}
+      </div></div>
+    </section>
+  </div>
+  <p class="note">Rules used: work 7:00–16:00, Monday to Friday. Each sub-recipe is prepped by the first free person, then cooked and chilled in batches that fit the machine. Plating starts as each chilled batch is ready, once the other parts of the dish are done. Everything must be ready by 16:00 the day before delivery. In the real version the MOs, quantities and due dates come straight from Katana, and you can drag blocks to swap people.</p>`;
+  const sc=page.querySelector('.calscroll');if(sc)sc.scrollLeft=sl*(calZoomPrev&&calZoomPrev!==calZoom?calZoom/calZoomPrev:1);calZoomPrev=calZoom;
+  page.querySelectorAll('.lane').forEach(l=>l.style.setProperty('--dw',dayW+'px'));
+  document.getElementById('zoom').onclick=()=>{calZoom=calZoom>1?1:2;viewCalendar()};
+  page.onclick=e=>{const b=e.target.closest('[data-b]'),c=e.target.closest('[data-dish]');
+    if(b){calSel=+b.dataset.b;viewCalendar()}else if(c){calDish=calDish===+c.dataset.dish?null:+c.dataset.dish;viewCalendar()}
+    else if(e.target.id==='closeSel'){calSel=null;viewCalendar()}else if(e.target.id==='allD'){calDish=null;viewCalendar()}};
+}
+
 function route(){
-  const h=location.hash.slice(1)||'week-3';page.oninput=null;page.onclick=null;page.onchange=null;
+  const h=location.hash.slice(1)||'calendar';page.oninput=null;page.onclick=null;page.onchange=null;
   let m;
   if((m=h.match(/^week-(\d+)$/))&&weeks.find(x=>x.id==m[1]))viewWeek(weeks.find(x=>x.id==m[1]));
   else if((m=h.match(/^recipe-(\d+)$/))&&dishes.find(x=>x.id==m[1]))viewRecipe(dishes.find(x=>x.id==m[1]));
-  else if(h==='recipes')viewRecipes();else if(h==='setup')viewSetup();else viewWeeks();
+  else if(h==='calendar')viewCalendar();else if(h==='recipes')viewRecipes();else if(h==='setup')viewSetup();else viewWeeks();
   window.scrollTo(0,0);
 }
 addEventListener('hashchange',route);route();
