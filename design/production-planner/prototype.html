@@ -409,32 +409,35 @@ function viewRecipe(d){
     <section class="card">${d.subs.map((s,si)=>`<div class="sr">
       <div class="sr-h"><b>${esc(s.name)}</b><span class="small">${hm(t.lines.filter(l=>l.sub===s).reduce((a,l)=>a+l.m,0))} in total for ${num(p,0)}</span></div>
       <div class="lab">Hands-on tasks</div>
-      <div class="scroll"><table><thead><tr><th>Task</th><th>Team</th><th class="n">Setup (min)</th><th class="n">Minutes</th><th class="n">per portions</th><th class="n">For ${num(p,0)}</th></tr></thead><tbody>
+      <div class="scroll"><table><thead><tr><th>Task</th><th>Who does it</th><th class="n">Setup (min)</th><th class="n">Minutes</th><th class="n">per portions</th><th class="n">For ${num(p,0)}</th></tr></thead><tbody>
       ${s.tasks.map((x,ti)=>`<tr><td><input class="txt" data-s="${si}" data-t="${ti}" data-f="name" value="${esc(x.name)}"></td>
-        <td><select class="sel" data-s="${si}" data-t="${ti}" data-f="team">${resources.filter(r=>r.kind==='staff').map(r=>`<option value="${r.id}" ${r.id===x.team?'selected':''}>${esc(r.name)}</option>`).join('')}</select></td>
+        <td><select class="sel" data-s="${si}" data-t="${ti}" data-f="who"><option value="">Anyone free</option>${people.map(pp=>`<option value="${esc(pp.name)}" ${pp.name===x.who?'selected':''}>${esc(pp.name)}</option>`).join('')}</select></td>
         <td class="n"><input class="num" data-s="${si}" data-t="${ti}" data-f="setup" value="${x.setup}" inputmode="decimal"></td>
         <td class="n"><input class="num" data-s="${si}" data-t="${ti}" data-f="min" value="${x.min}" inputmode="decimal"></td>
         <td class="n"><input class="num" data-s="${si}" data-t="${ti}" data-f="per" value="${x.per}" inputmode="decimal"></td>
         <td class="n">${hm(p>0?x.setup+x.min*p/x.per:0)}</td></tr>`).join('')}
       <tr><td colspan="6"><button class="link" data-add="task" data-s="${si}">+ Add task</button></td></tr></tbody></table></div>
       <div class="lab">Machine steps</div>
-      <div class="scroll"><table><thead><tr><th>Machine</th><th class="n">Portions per cycle</th><th class="n">Minutes per cycle</th><th>Cycles for ${num(p,0)}</th><th class="n">Machine time</th></tr></thead><tbody>
+      <div class="scroll"><table><thead><tr><th>Which machine</th><th class="n">Portions per cycle</th><th class="n">Minutes per cycle</th><th>Cycles for ${num(p,0)}</th><th class="n">Machine time</th></tr></thead><tbody>
       ${s.steps.map((x,xi)=>{const c=cyclesFor(p,x.cap),last=c?(p-(c-1)*x.cap)/x.cap:0;return `<tr>
-        <td><select class="sel" data-s="${si}" data-x="${xi}" data-f="res">${resources.filter(r=>r.kind==='machine').map(r=>`<option value="${r.id}" ${r.id===x.res?'selected':''}>${esc(r.name)}</option>`).join('')}</select></td>
+        <td><select class="sel" data-s="${si}" data-x="${xi}" data-f="mach">${resources.filter(r=>r.kind==='machine').map(r=>`<optgroup label="${esc(r.name)}"><option value="t:${r.id}" ${r.id===x.res&&!x.unit?'selected':''}>Any free ${esc(r.name)}</option>${machines.filter(m=>m.type===r.id).map(m=>`<option value="m:${esc(m.name)}" ${x.unit===m.name?'selected':''}>${esc(m.name)}</option>`).join('')}</optgroup>`).join('')}</select></td>
         <td class="n"><input class="num" data-s="${si}" data-x="${xi}" data-f="cap" value="${x.cap}" inputmode="decimal"></td>
         <td class="n"><input class="num" data-s="${si}" data-x="${xi}" data-f="min" value="${x.min}" inputmode="decimal"></td>
         <td style="white-space:nowrap">${fillbar(c,last)} ${c} ${c===1?'cycle':'cycles'}${c&&last<0.999?`<span class="small"> · last ${pct(last)} full</span>`:''}</td>
         <td class="n">${hm(c*x.min)}</td></tr>`}).join('')||'<tr><td colspan="5" class="small">No machines for this step</td></tr>'}
       <tr><td colspan="5"><button class="link" data-add="step" data-s="${si}">+ Add machine step</button></td></tr></tbody></table></div>
     </div>`).join('')}</section>
-    <p class="note">Tasks scale with portions (e.g. 15 min per 40 portions), plus setup time once per run. Machine time goes up in whole cycles. In the real version each change is saved with the audit log, and later the times can be checked against how long make orders actually took.</p>`;
+    <p class="note">Pick who does each task and which machine runs each step, or leave it on “Anyone free” and the calendar chooses. Tasks scale with portions (e.g. 15 min per 40 portions), plus setup time once per run. Machine time goes up in whole cycles. In the real version each change is saved with the audit log, and later the times can be checked against how long make orders actually took.</p>`;
     const inp=document.getElementById('try');
     inp.oninput=()=>{p=Math.max(0,Math.round(+inp.value||0));const pos=inp.selectionStart;draw();const n=document.getElementById('try');n.focus();try{n.setSelectionRange(pos,pos)}catch(e){}};
     const ut=document.getElementById('usetip');if(ut)ut.onclick=()=>{p=tip.up;draw()};
   };
   page.onchange=e=>{const el=e.target,s=d.subs[el.dataset.s];if(!s||!el.dataset.f)return;
     const o=el.dataset.t!==undefined?s.tasks[el.dataset.t]:s.steps[el.dataset.x];if(!o)return;
-    const f=el.dataset.f;o[f]=f==='name'?el.value:Math.max(f==='cap'||f==='per'?1:0,+el.value||0);draw()};
+    const f=el.dataset.f;
+    if(f==='who')o.who=el.value||undefined;
+    else if(f==='mach'){const [k,v]=[el.value.slice(0,2),el.value.slice(2)];if(k==='t:'){o.res=+v;o.unit=undefined}else{const m=machines.find(x=>x.name===v);o.res=m.type;o.unit=m.name}}
+    else o[f]=f==='name'?el.value:Math.max(f==='cap'||f==='per'?1:0,+el.value||0);draw()};
   page.onclick=e=>{const b=e.target.closest('[data-add]');if(!b)return;const s=d.subs[b.dataset.s];
     if(b.dataset.add==='task')s.tasks.push(T('New task',K,0,20,100));else s.steps.push(S(OV,100,30));draw()};
   draw();
@@ -468,13 +471,14 @@ function viewSetup(){
 }
 
 // ---- Production calendar: next week's Katana MOs, split into machine batches, laid out per person and machine
-const RESERVED=[...new Set(dishes.flatMap(d=>d.subs.flatMap(s=>s.tasks.map(t=>t.who)).filter(Boolean)))];
+let RESERVED=[];
 
 const DAYLEN=540,START=7,CAL_DAYS=['Mon 7','Tue 8','Wed 9','Thu 10','Fri 11'];
 const clock=t=>{const d=Math.floor(t/DAYLEN),m=Math.round(t%DAYLEN)+START*60;return `${CAL_DAYS[Math.min(d,4)]?.split(' ')[0]??'Next week'} ${Math.floor(m/60)}:${String(m%60).padStart(2,'0')}`};
 const short=mo=>mo.replace('MO-','').replace('SO-','');
 let STAFF,AUTO_STAFF,EQUIP;
 function schedule(){
+  RESERVED=[...new Set(dishes.flatMap(d=>d.subs.flatMap(s=>s.tasks.map(t=>t.who)).filter(Boolean)))];
   STAFF=people.map(p=>p.name);AUTO_STAFF=people.filter(p=>p.auto).map(p=>p.name);
   EQUIP={};for(const t of [VA,OV,CH])EQUIP[t]=machines.filter(m=>m.type===t).map(m=>m.name);
   // Each person and machine keeps a list of booked times; a job goes in the earliest gap that fits it.
@@ -490,7 +494,7 @@ function schedule(){
   const load=r=>busyOf[r].reduce((x,[a,b])=>x+b-a,0)+(RESERVED.includes(r)?600:0);
   const best=(pool,ready,dur)=>pool.reduce((a,r)=>{const t=slot(r,ready,dur);return t<a.t-1e-6||(Math.abs(t-a.t)<1e-6&&load(r)<load(a.r))?{r,t}:a},{r:null,t:Infinity});
   const person=(ready,dur,who,info)=>{const b=best(who&&busyOf[who]?[who]:AUTO_STAFF,ready,dur);return book(b.r,b.t,dur,info)};
-  const machine=(res,ready,dur,info)=>{const b=best(EQUIP[res],ready,dur);return book(b.r,b.t,dur,info)};
+  const machine=(res,ready,dur,info,unit)=>{const b=best(unit&&busyOf[unit]?[unit]:EQUIP[res],ready,dur);return book(b.r,b.t,dur,info)};
   for(const d of [...dishes].sort((a,b)=>a.due-b.due)){
     const q=d.usual,outs={};
     for(const s of d.subs.filter(s=>!s.final)){
@@ -500,7 +504,7 @@ function schedule(){
       s.steps.forEach((st,si)=>{
         const n=cyclesFor(q,st.cap),out=[];
         for(let c=0;c<n;c++){const need=Math.min((c+1)*st.cap,q),ready=prev.find(o=>o.cum>=need-1e-6).end,qty=Math.min(st.cap,q-c*st.cap);
-          out.push({end:machine(st.res,ready,st.min,{d,s,label:resName(st.res)==='Blast chiller'?'Chill':'Cook',kind:'cook',qty,batch:`${c+1}/${n}`,fill:qty/st.cap}),cum:need});}
+          out.push({end:machine(st.res,ready,st.min,{d,s,label:resName(st.res)==='Blast chiller'?'Chill':'Cook',kind:'cook',qty,batch:`${c+1}/${n}`,fill:qty/st.cap},st.unit),cum:need});}
         prev=out;});
       outs[s.name]=prev;
     }
@@ -543,7 +547,7 @@ function viewCalendar(){
         <div class="ord-h"><b>${esc(d.name)}</b><span class="small">${esc(d.so)} · ${num(d.usual,0)} meals · due ${CAL_DAYS[d.due]}, 8:00</span>
         <span class="pill ${late?'red':'green'}">${late?'Late: ready '+clock(finish):'Ready '+clock(finish)}</span></div>
         ${d.subs.map(s=>{const cyc=s.steps.map(st=>{const n=cyclesFor(d.usual,st.cap),last=(d.usual-(n-1)*st.cap)/st.cap;return `${esc(resName(st.res))} ${n}×${last<0.6?` <span class="warn">last ${pct(last)} full</span>`:''}`}).join(' · ');
-          return `<div class="mo ${s.final?'fin':''}"><span class="no">${esc(short(s.mo))}</span><div><div>${esc(s.name)}</div><div class="small">${s.amt?esc(s.amt)+' · ':''}${s.final?'plated in '+cyclesFor(d.usual,d.subs[0].steps.at(-1)?.cap??d.usual)+' batches':cyc||'prep only'}</div></div></div>`}).join('')}
+          return `<div class="mo ${s.final?'fin':''}"><span class="no">${esc(short(s.mo))}</span><div><div>${esc(s.name)}</div><div class="small">${s.amt?esc(s.amt)+' · ':''}${s.final?'plated in '+cyclesFor(d.usual,d.subs[0].steps.at(-1)?.cap??d.usual)+' batches':cyc||'prep only'}</div>${(()=>{const a=[...s.tasks.filter(t=>t.who).map(t=>t.name+': '+t.who),...s.steps.filter(x=>x.unit).map(x=>x.unit)];return a.length?`<div class="small">Set: ${esc(a.join(' · '))}</div>`:''})()}</div></div>`}).join('')}
       </div>`).join('')}
       <p class="note" style="padding:12px 16px">Batch sizes come from <a href="#recipes">Recipe times</a>. Change a load there and the calendar re-plans.</p>
     </aside>
