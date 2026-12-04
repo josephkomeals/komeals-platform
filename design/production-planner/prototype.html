@@ -130,6 +130,23 @@ select.sel{height:34px}
 .blk.final{background:var(--c);color:#fff}
 .blk .no{font-size:11px;font-weight:700;background:var(--card);color:var(--ink);border-radius:3px;padding:0 4px}
 .blk .tx{overflow:hidden;text-overflow:ellipsis}
+.seg{display:inline-flex;border:1px solid var(--field);border-radius:6px;overflow:hidden}
+.seg button{height:30px;padding:0 10px;border:0;background:var(--card);color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
+.seg button.on{background:var(--blue);color:#fff}
+.btn.pressed{background:var(--blue-soft);color:var(--blue-dark);border-color:var(--blue)}
+.seq{list-style:none;margin:0;padding:0;counter-reset:st}
+.seq .mo{position:relative}
+.links{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
+.links path{fill:none;stroke-width:1.6;stroke-dasharray:5 4;opacity:.9}
+.calrow{height:58px}
+.blk{height:44px;top:7px;cursor:grab;touch-action:none;user-select:none;align-items:center}
+.blk .no{flex:none}
+.blk .tx{display:flex;flex-direction:column;line-height:1.15;min-width:0}
+.blk .tx b,.blk .tx span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.blk .tx span{font-size:11px;opacity:.85}
+.blk.moved::after{content:"";position:absolute;right:3px;top:3px;width:6px;height:6px;border-radius:50%;background:var(--ink)}
+.blk.final.moved::after{background:#fff}
+.blk.dragging{opacity:.85;z-index:5;cursor:grabbing;box-shadow:0 6px 16px rgba(0,0,0,.25)}
 .offblk{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(135deg,var(--row) 0 6px,transparent 6px 12px);color:var(--muted);font-size:12px;display:flex;align-items:center;justify-content:center}
 .blk.sel{outline:3px solid var(--ink);outline-offset:1px;z-index:1}
 .blk.dim{opacity:.18}
@@ -472,10 +489,11 @@ function viewSetup(){
 
 // ---- Production calendar: next week's Katana MOs, split into machine batches, laid out per person and machine
 let RESERVED=[];
-
 const DAYLEN=540,START=7,CAL_DAYS=['Mon 7','Tue 8','Wed 9','Thu 10','Fri 11'];
 const clock=t=>{const d=Math.floor(t/DAYLEN),m=Math.round(t%DAYLEN)+START*60;return `${CAL_DAYS[Math.min(d,4)]?.split(' ')[0]??'Next week'} ${Math.floor(m/60)}:${String(m%60).padStart(2,'0')}`};
 const short=mo=>mo.replace('MO-','').replace('SO-','');
+// Blocks moved by hand: key → {row, start}. The plan keeps each one there unless an earlier step isn't finished yet.
+const moves={};
 let STAFF,AUTO_STAFF,EQUIP;
 function schedule(){
   RESERVED=[...new Set(dishes.flatMap(d=>d.subs.flatMap(s=>s.tasks.map(t=>t.who)).filter(Boolean)))];
@@ -483,51 +501,57 @@ function schedule(){
   EQUIP={};for(const t of [VA,OV,CH])EQUIP[t]=machines.filter(m=>m.type===t).map(m=>m.name);
   // Each person and machine keeps a list of booked times; a job goes in the earliest gap that fits it.
   const busyOf={};[...STAFF,...machines.map(m=>m.name)].forEach(r=>busyOf[r]=[]);
+  const blocks=[],result=[],byKey={};
   const slot=(r,ready,dur)=>{let t=ready;for(const [a,b] of busyOf[r]){if(t+dur<=a+1e-6)break;if(b>t)t=b}return t};
-  const book=(r,start,dur,info)=>{busyOf[r].push([start,start+dur]);busyOf[r].sort((x,y)=>x[0]-y[0]);blocks.push({row:r,start,end:start+dur,...info});return start+dur};
-  const blocks=[],result=[];
-  // days off and short days are booked out first, shown grey
+  const book=(r,start,dur,info)=>{busyOf[r].push([start,start+dur]);busyOf[r].sort((x,y)=>x[0]-y[0]);const b={row:r,start,end:start+dur,...info};blocks.push(b);if(b.key)byKey[b.key]=b;return b};
   for(const x of [...people,...machines])for(let d=0;d<5;d++){
     const from=x.days.includes(String(d+1))?Math.min(DAYLEN,x.hours*60):0;
     if(from<DAYLEN)book(x.name,d*DAYLEN+from,DAYLEN-from,{off:true,kind:'off',label:from?'Finishes early':'Day off'});}
-  // earliest start wins; on a tie, the person with the least booked so far (people Katana names on a step are kept for it)
   const load=r=>busyOf[r].reduce((x,[a,b])=>x+b-a,0)+(RESERVED.includes(r)?600:0);
   const best=(pool,ready,dur)=>pool.reduce((a,r)=>{const t=slot(r,ready,dur);return t<a.t-1e-6||(Math.abs(t-a.t)<1e-6&&load(r)<load(a.r))?{r,t}:a},{r:null,t:Infinity});
-  const person=(ready,dur,who,info)=>{const b=best(who&&busyOf[who]?[who]:AUTO_STAFF,ready,dur);return book(b.r,b.t,dur,info)};
-  const machine=(res,ready,dur,info,unit)=>{const b=best(unit&&busyOf[unit]?[unit]:EQUIP[res],ready,dur);return book(b.r,b.t,dur,info)};
+  // place one job after all its earlier steps (prev) have finished
+  const place=(pool,dur,info,prev)=>{
+    const ready=Math.max(0,...prev.map(p=>p.end));const mv=moves[info.key];let r,t;
+    if(mv&&pool.includes(mv.row)){r=mv.row;t=slot(r,Math.max(ready,mv.start),dur);info.moved=true;info.snapped=t>mv.start+1;}
+    else({r,t}=best(pool,ready,dur));
+    return book(r,t,dur,{...info,prev:prev.map(p=>p.key)});};
   for(const d of [...dishes].sort((a,b)=>a.due-b.due)){
     const q=d.usual,outs={};
     for(const s of d.subs.filter(s=>!s.final)){
-      let t=0;
-      for(const x of s.tasks)t=person(t,x.setup+x.min*q/x.per,x.who,{d,s,label:x.name,kind:'prep',qty:q});
-      let prev=[{end:t,cum:q}];
-      s.steps.forEach((st,si)=>{
-        const n=cyclesFor(q,st.cap),out=[];
-        for(let c=0;c<n;c++){const need=Math.min((c+1)*st.cap,q),ready=prev.find(o=>o.cum>=need-1e-6).end,qty=Math.min(st.cap,q-c*st.cap);
-          out.push({end:machine(st.res,ready,st.min,{d,s,label:resName(st.res)==='Blast chiller'?'Chill':'Cook',kind:'cook',qty,batch:`${c+1}/${n}`,fill:qty/st.cap},st.unit),cum:need});}
+      let last=[];
+      for(const x of s.tasks){const pool=x.who&&busyOf[x.who]?[x.who]:AUTO_STAFF;
+        last=[place(pool,x.setup+x.min*q/x.per,{key:`${d.id}|${s.name}|${x.name}`,d,s,label:x.name,kind:'prep',qty:q},last)];}
+      let prev=last.map(b=>({b,cum:q}));
+      s.steps.forEach(st=>{
+        const n=cyclesFor(q,st.cap),out=[],pool=st.unit&&busyOf[st.unit]?[st.unit]:EQUIP[st.res],lab=st.res===CH?'Chill':'Cook';
+        for(let c=0;c<n;c++){const need=Math.min((c+1)*st.cap,q),dep=prev.length?[prev.find(o=>o.cum>=need-1e-6).b]:[],qty=Math.min(st.cap,q-c*st.cap);
+          out.push({b:place(pool,st.min,{key:`${d.id}|${s.name}|${lab}|${c}`,d,s,label:lab,kind:'cook',qty,batch:`${c+1}/${n}`,fill:qty/st.cap,mach:resName(st.res)},dep),cum:need});}
         prev=out;});
       outs[s.name]=prev;
     }
     const subs=d.subs.filter(s=>!s.final),main=outs[subs[0].name];
-    const others=Math.max(0,...subs.slice(1).map(s=>outs[s.name].at(-1).end));
+    const others=subs.slice(1).map(s=>outs[s.name].at(-1)?.b).filter(Boolean);
     const fin=d.subs.find(s=>s.final);let finish=0,prevCum=0;
-    main.forEach((o,i)=>{const bq=o.cum-prevCum;prevCum=o.cum;let t=Math.max(o.end,others);
-      for(const x of fin.tasks)t=person(t,x.setup*(i===0)+x.min*bq/x.per,x.who,{d,s:fin,label:x.name,kind:'final',qty:bq,batch:`${i+1}/${main.length}`});
-      finish=Math.max(finish,t)});
+    main.forEach((o,i)=>{const bq=o.cum-prevCum;prevCum=o.cum;let dep=[o.b,...others];
+      for(const x of fin.tasks){const pool=x.who&&busyOf[x.who]?[x.who]:AUTO_STAFF;
+        const b=place(pool,x.setup*(i===0)+x.min*bq/x.per,{key:`${d.id}|final|${x.name}|${i}`,d,s:fin,label:x.name,kind:'final',qty:bq,batch:`${i+1}/${main.length}`},dep);dep=[b];finish=Math.max(finish,b.end);}});
     result.push({d,finish,late:finish>d.due*DAYLEN+1e-6});
   }
-  return {blocks,result};
+  return {blocks,result,byKey};
 }
-let calZoom=1,calZoomPrev=1,calSel=null,calDish=null;
+let calZoom=4,calSel=null,calDish=null,calLines=true,calToast='';
+const ZOOMS=[1,2,4];
 function viewCalendar(){
-  const sl=page.querySelector('.calscroll')?.scrollLeft||0;
-  const {blocks,result}=schedule();
+  const oldSc=page.querySelector('.calscroll'),frac=oldSc?(oldSc.scrollLeft+oldSc.clientWidth/2)/oldSc.scrollWidth:0;
+  const {blocks,result,byKey}=schedule();
   const dayW=260*calZoom,W=dayW*5,X=t=>t/DAYLEN*dayW;
-  const rows=[{h:'Staff, 7am to 4pm'},...STAFF.map(s=>({r:s})),{h:'Equipment'},...Object.values(EQUIP).flat().map(s=>({r:s}))];
+  const rows=[{h:'Staff, 7am to 4pm'},...STAFF.map(s=>({r:s,kind:'staff'})),{h:'Equipment'},...machines.filter(m=>EQUIP[m.type]).sort((a,b)=>[VA,OV,CH].indexOf(a.type)-[VA,OV,CH].indexOf(b.type)).map(m=>({r:m.name,kind:'m'+m.type}))];
   const busy=r=>blocks.filter(b=>b.row===r&&!b.off).reduce((t,b)=>t+b.end-b.start,0);
   const late=result.filter(r=>r.late);
   const seg=b=>{const out=[];let s=b.start;while(s<b.end-1e-6){const e=Math.min(b.end,(Math.floor(s/DAYLEN+1e-9)+1)*DAYLEN);out.push([s,e]);s=e}return out};
-  const sel=calSel!=null?blocks[calSel]:null;
+  const sel=calSel&&byKey[calSel];
+  const focus=sel?sel.d.id:calDish; // dish whose order lines are drawn
+  const nMoved=Object.keys(moves).length;
   page.innerHTML=`
   <div><h1>Production planning</h1><p class="sub">Next week's make orders from Katana, split into oven and chiller batches, on one calendar.</p></div>${tabs('calendar')}
   <div class="tiles">
@@ -536,38 +560,74 @@ function viewCalendar(){
     <div class="card tile"><div class="k">Busiest person</div><div class="v">${(()=>{const b=AUTO_STAFF.map(s=>[s,busy(s)]).sort((a,c)=>c[1]-a[1])[0];return esc(b[0])+' <span style="font-size:15px;color:var(--muted);font-weight:500">'+hm(b[1])+'</span>'})()}</div><div class="d">of ${hm(DAYLEN*5)} on shift</div></div>
   </div>
   <div class="calbar">
-    <button class="btn ghost sm" id="zoom">${calZoom>1?'Zoom out':'Zoom in'}</button>
+    <span class="seg">${ZOOMS.map(z=>`<button class="${calZoom===z?'on':''}" data-zoom="${z}">${z===1?'Small':z===2?'Medium':'Large'}</button>`).join('')}</span>
+    <button class="btn ghost sm ${calLines?'pressed':''}" id="lines">${calLines?'Order lines on':'Order lines off'}</button>
+    ${nMoved?`<button class="btn ghost sm" id="resetMoves">Undo ${nMoved} hand move${nMoved>1?'s':''}</button>`:''}
     ${dishes.map(d=>`<button class="chip ${calDish===d.id?'on':''}" data-dish="${d.id}" style="--c:${d.colour}"><i></i>${esc(d.name)}</button>`).join('')}
-    ${calDish?'<button class="link" id="allD">Show all</button>':''}
   </div>
+  ${calToast?`<p class="msg" id="toast">${esc(calToast)}</p>`:''}
   <div class="calwrap">
     <aside class="card orders">
       <div class="card-h"><h2>Orders from Katana</h2></div>
       ${result.map(({d,finish,late})=>`<div class="ord" style="--c:${d.colour}">
         <div class="ord-h"><b>${esc(d.name)}</b><span class="small">${esc(d.so)} · ${num(d.usual,0)} meals · due ${CAL_DAYS[d.due]}, 8:00</span>
         <span class="pill ${late?'red':'green'}">${late?'Late: ready '+clock(finish):'Ready '+clock(finish)}</span></div>
-        ${d.subs.map(s=>{const cyc=s.steps.map(st=>{const n=cyclesFor(d.usual,st.cap),last=(d.usual-(n-1)*st.cap)/st.cap;return `${esc(resName(st.res))} ${n}×${last<0.6?` <span class="warn">last ${pct(last)} full</span>`:''}`}).join(' · ');
-          return `<div class="mo ${s.final?'fin':''}"><span class="no">${esc(short(s.mo))}</span><div><div>${esc(s.name)}</div><div class="small">${s.amt?esc(s.amt)+' · ':''}${s.final?'plated in '+cyclesFor(d.usual,d.subs[0].steps.at(-1)?.cap??d.usual)+' batches':cyc||'prep only'}</div>${(()=>{const a=[...s.tasks.filter(t=>t.who).map(t=>t.name+': '+t.who),...s.steps.filter(x=>x.unit).map(x=>x.unit)];return a.length?`<div class="small">Set: ${esc(a.join(' · '))}</div>`:''})()}</div></div>`}).join('')}
+        <ol class="seq">${d.subs.map(s=>{const cyc=s.steps.map(st=>{const n=cyclesFor(d.usual,st.cap),last=(d.usual-(n-1)*st.cap)/st.cap;return `${esc(st.unit||resName(st.res))} ${n}×${last<0.6?` <span class="warn">last ${pct(last)} full</span>`:''}`}).join(' → ');
+          const who=s.tasks.map(t=>t.name+(t.who?' ('+t.who+')':'')).join(' → ');
+          return `<li class="mo ${s.final?'fin':''}"><span class="no">${esc(short(s.mo))}</span><div><div>${esc(s.name)}</div><div class="small">${s.amt?esc(s.amt)+' · ':''}${esc(who)}${cyc?' → '+cyc:''}</div></div></li>`}).join('')}</ol>
       </div>`).join('')}
-      <p class="note" style="padding:12px 16px">Batch sizes come from <a href="#recipes">Recipe times</a>. Change a load there and the calendar re-plans.</p>
+      <p class="note" style="padding:12px 16px">Order of work for each dish: every sub-recipe is prepped, then cooked, then chilled; plating starts when the main part is chilled and the other parts are done; packing comes last. Batch sizes and who does what are set in <a href="#recipes">Recipe times</a>.</p>
     </aside>
     <section class="card cal">
-      ${sel?`<div class="calinfo" style="--c:${sel.d.colour}"><b>${esc(sel.d.name)}</b> · ${esc(sel.s.name)} (${esc(sel.s.mo)}) · ${esc(sel.label)}${sel.batch?' batch '+sel.batch:''} · ${num(sel.qty,0)} portions${sel.fill!=null&&sel.fill<0.999?` <span class="warn">${pct(sel.fill)} full</span>`:''} · ${esc(sel.row)} · ${clock(sel.start)} to ${clock(sel.end)} <button class="link" id="closeSel">Close</button></div>`:'<div class="calinfo muted">Tap a block to see what it is. Tap a dish above to pick it out.</div>'}
+      ${sel?`<div class="calinfo" style="--c:${sel.d.colour}"><b>${esc(sel.d.name)}</b> · ${esc(sel.s.name)} (${esc(sel.s.mo)}) · ${esc(sel.label)}${sel.batch?' batch '+sel.batch:''} · ${num(sel.qty,0)} portions${sel.fill!=null&&sel.fill<0.999?` <span class="warn">${pct(sel.fill)} full</span>`:''} · ${esc(sel.row)} · ${clock(sel.start)} to ${clock(sel.end)}${sel.moved?' · moved by hand':''} <button class="link" id="closeSel">Close</button></div>`:'<div class="calinfo muted">Tap a block to see its order of work as arrows. Tap a dish above to see all of its arrows. Drag a block to move it to another time or person.</div>'}
       <div class="calscroll"><div class="calgrid" style="width:${W+150}px">
-        <div class="calhead"><div class="lab0">Week of 7 Dec</div>${CAL_DAYS.map((n,i)=>{const due=dishes.filter(d=>d.due===i);return `<div class="dayh ${due.length?'due':''}" style="width:${dayW}px"><b>${n}${due.length?' · deliveries 8:00':''}</b><div class="ticks">${[7,9,11,13,15].map(h=>`<span style="left:${(h-START)/9*100}%">${h>12?h-12:h}</span>`).join('')}</div></div>`}).join('')}</div>
-        ${rows.map(r=>r.h?`<div class="calsec">${r.h}</div>`:`<div class="calrow"><div class="lab0"><b>${esc(r.r)}</b><span class="small">${people.some(p=>p.name===r.r&&!p.auto)&&!busy(r.r)?'not auto-booked':busy(r.r)?hm(busy(r.r))+' this week':'free all week'}</span></div>
-          <div class="lane" style="width:${W}px">${blocks.map((b,i)=>b.row!==r.r?'':b.off?seg(b).map(([s,e])=>`<div class="offblk" style="left:${X(s)}px;width:${X(e-s)}px">${X(e-s)>70?esc(b.label):''}</div>`).join(''):seg(b).map(([s,e])=>{const w=Math.max(4,X(e-s)-2);
-            return `<button class="blk ${b.kind} ${calSel===i?'sel':''} ${calDish&&calDish!==b.d.id?'dim':''}" data-b="${i}" style="left:${X(s)+1}px;width:${w}px;--c:${b.d.colour}" title="${esc(b.d.name+' · '+b.s.name+' · '+b.label+(b.batch?' '+b.batch:''))}">${w>34?`<span class="no">${esc(short(b.s.mo))}</span>`:''}${w>90?`<span class="tx">${esc(b.label+(b.batch?' '+b.batch:'')+' · '+(b.kind==='final'?b.d.name:b.s.name))}</span>`:''}</button>`}).join('')).join('')}</div></div>`).join('')}
+        <div class="calhead"><div class="lab0">Week of 7 Dec</div>${CAL_DAYS.map((n,i)=>{const due=dishes.filter(d=>d.due===i);return `<div class="dayh ${due.length?'due':''}" style="width:${dayW}px"><b>${n}${due.length?' · deliveries 8:00':''}</b><div class="ticks">${(calZoom>1?[7,8,9,10,11,12,13,14,15]:[7,9,11,13,15]).map(h=>`<span style="left:${(h-START)/9*100}%">${h>12?h-12:h}</span>`).join('')}</div></div>`}).join('')}</div>
+        ${rows.map(r=>r.h?`<div class="calsec">${r.h}</div>`:`<div class="calrow" data-row="${esc(r.r)}" data-kind="${r.kind}"><div class="lab0"><b>${esc(r.r)}</b><span class="small">${people.some(p=>p.name===r.r&&!p.auto)&&!busy(r.r)?'not auto-booked':busy(r.r)?hm(busy(r.r))+' this week':'free all week'}</span></div>
+          <div class="lane" style="width:${W}px;--dw:${dayW}px">${blocks.map(b=>b.row!==r.r?'':b.off?seg(b).map(([s,e])=>`<div class="offblk" style="left:${X(s)}px;width:${X(e-s)}px">${X(e-s)>70?esc(b.label):''}</div>`).join(''):seg(b).map(([s,e],si)=>{const w=Math.max(6,X(e-s)-2);
+            const t1=b.label+(b.batch?' '+b.batch:''),t2=b.kind==='final'?b.d.name:b.s.name+(b.s.name.includes(b.d.name.split(' ')[0])?'':' · '+b.d.name);
+            return `<div class="blk ${b.kind} ${calSel===b.key?'sel':''} ${focus&&focus!==b.d.id?'dim':''} ${b.moved?'moved':''}" data-k="${esc(b.key)}" data-seg="${si}" style="left:${X(s)+1}px;width:${w}px;--c:${b.d.colour}" title="${esc(b.d.name+' · '+b.s.name+' · '+t1+' · '+clock(b.start)+'–'+clock(b.end))}">
+              ${w>120||(w>26&&w<=46)?`<span class="no">${esc(short(b.s.mo))}</span>`:''}${w>46?`<span class="tx"><b>${esc(t1)}</b><span>${esc(t2)}</span></span>`:''}</div>`}).join('')).join('')}</div></div>`).join('')}
+        <svg class="links" id="links" width="${W+150}" height="10"></svg>
       </div></div>
     </section>
   </div>
-  <p class="note">Rules used: work 7:00–16:00, Monday to Friday. Each sub-recipe is prepped by the first free person, then cooked and chilled in batches that fit the machine. Plating starts as each chilled batch is ready, once the other parts of the dish are done. Everything must be ready by 16:00 the day before delivery. In the real version the MOs, quantities and due dates come straight from Katana, and you can drag blocks to swap people.</p>`;
-  const sc=page.querySelector('.calscroll');if(sc)sc.scrollLeft=sl*(calZoomPrev&&calZoomPrev!==calZoom?calZoom/calZoomPrev:1);calZoomPrev=calZoom;
-  page.querySelectorAll('.lane').forEach(l=>l.style.setProperty('--dw',dayW+'px'));
-  document.getElementById('zoom').onclick=()=>{calZoom=calZoom>1?1:2;viewCalendar()};
-  page.onclick=e=>{const b=e.target.closest('[data-b]'),c=e.target.closest('[data-dish]');
-    if(b){calSel=+b.dataset.b;viewCalendar()}else if(c){calDish=calDish===+c.dataset.dish?null:+c.dataset.dish;viewCalendar()}
-    else if(e.target.id==='closeSel'){calSel=null;viewCalendar()}else if(e.target.id==='allD'){calDish=null;viewCalendar()}};
+  <p class="note">Rules used: work 7:00–16:00, Monday to Friday. Nothing can start before the step before it has finished, so dragging a block earlier than that snaps it to the first time it can start, and everything after it moves along. Everything must be ready by 16:00 the day before delivery.</p>`;
+  const sc=page.querySelector('.calscroll');if(sc&&oldSc)sc.scrollLeft=frac*sc.scrollWidth-sc.clientWidth/2;
+  // order lines: from each step to the next one of the same dish
+  const grid=page.querySelector('.calgrid'),svg=document.getElementById('links');
+  const drawLines=()=>{svg.setAttribute('height',grid.scrollHeight);if(!calLines){svg.innerHTML='';return}
+    const g=grid.getBoundingClientRect(),pos=(k,end)=>{const els=[...grid.querySelectorAll(`.blk[data-k="${CSS.escape(k)}"]`)];if(!els.length)return null;const r=(end?els.at(-1):els[0]).getBoundingClientRect();return {x:(end?r.right:r.left)-g.left,y:r.top+r.height/2-g.top}};
+    const chain=new Set();if(sel){const up=k=>{if(chain.has(k))return;chain.add(k);(byKey[k]?.prev||[]).forEach(up)};up(sel.key);
+      const kids={};blocks.forEach(x=>(x.prev||[]).forEach(pk=>(kids[pk]=kids[pk]||[]).push(x.key)));const down=k=>{(kids[k]||[]).forEach(c=>{if(!chain.has(c)){chain.add(c);down(c)}})};down(sel.key)}
+    let out='';for(const b of blocks){if(b.off||!b.prev||!b.prev.length)continue;if(sel?!chain.has(b.key):!calDish||b.d.id!==calDish)continue;
+      for(const pk of b.prev){if(sel&&!chain.has(pk))continue;const a=pos(pk,true),z=pos(b.key,false);if(!a||!z)continue;const mx=Math.max(24,Math.abs(z.x-a.x)/2);
+        out+=`<path d="M${a.x} ${a.y} C${a.x+mx} ${a.y},${z.x-mx} ${z.y},${z.x} ${z.y}" stroke="${b.d.colour}" marker-end="url(#ah)"/>`}}
+    svg.innerHTML=`<defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke"/></marker></defs>${out}`};
+  drawLines();
+  // drag and drop
+  let drag=null;
+  grid.onpointerdown=e=>{const el=e.target.closest('.blk');if(!el||e.button>0)return;
+    const b=byKey[el.dataset.k];drag={b,el,x0:e.clientX,y0:e.clientY,moved:false,segs:[...grid.querySelectorAll(`.blk[data-k="${CSS.escape(b.key)}"]`)]};el.setPointerCapture(e.pointerId)};
+  grid.onpointermove=e=>{if(!drag)return;const dx=e.clientX-drag.x0,dy=e.clientY-drag.y0;
+    if(!drag.moved&&Math.hypot(dx,dy)<5)return;drag.moved=true;drag.segs.forEach(s=>{s.classList.add('dragging');s.style.transform=`translate(${dx}px,${dy}px)`})};
+  grid.onpointerup=e=>{if(!drag)return;const {b,moved,segs}=drag;drag=null;
+    if(!moved){calSel=calSel===b.key?null:b.key;calToast='';viewCalendar();return}
+    segs.forEach(s=>s.style.visibility='hidden');const under=document.elementFromPoint(e.clientX,e.clientY);segs.forEach(s=>s.style.visibility='');
+    const row=under&&under.closest('.calrow');if(!row){viewCalendar();return}
+    const lane=row.querySelector('.lane').getBoundingClientRect(),left=segs[0].getBoundingClientRect().left-lane.left; // block's new left edge
+    let t=Math.round(Math.max(0,left/dayW*DAYLEN)/5)*5;
+    const need=b.kind==='cook'?'m'+machines.find(m=>m.name===b.row)?.type:'staff';
+    if(row.dataset.kind!==need){calToast=b.kind==='cook'?`${b.label} for ${b.s.name} can only go on ${b.mach==='iCombi'||b.mach==='iVario'?'an':'a'} ${b.mach} row.`:'People tasks can only go on a person’s row.';viewCalendar();return}
+    moves[b.key]={row:row.dataset.row,start:t};calSel=b.key;
+    const after=schedule().byKey[b.key];
+    calToast=after.snapped?`${b.label}${b.batch?' '+b.batch:''} can't start before the step before it is done, so it starts at ${clock(after.start)}.`:'';
+    viewCalendar()};
+  page.onclick=e=>{const c=e.target.closest('[data-dish]'),z=e.target.closest('[data-zoom]');
+    if(c){calDish=calDish===+c.dataset.dish?null:+c.dataset.dish;calSel=null;viewCalendar()}
+    else if(z){calZoom=+z.dataset.zoom;viewCalendar()}
+    else if(e.target.id==='lines'){calLines=!calLines;viewCalendar()}
+    else if(e.target.id==='resetMoves'){for(const k in moves)delete moves[k];calToast='';viewCalendar()}
+    else if(e.target.id==='closeSel'){calSel=null;viewCalendar()}};
 }
 
 function route(){
