@@ -130,6 +130,7 @@ select.sel{height:34px}
 .blk.final{background:var(--c);color:#fff}
 .blk .no{font-size:11px;font-weight:700;background:var(--card);color:var(--ink);border-radius:3px;padding:0 4px}
 .blk .tx{overflow:hidden;text-overflow:ellipsis}
+.offblk{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(135deg,var(--row) 0 6px,transparent 6px 12px);color:var(--muted);font-size:12px;display:flex;align-items:center;justify-content:center}
 .blk.sel{outline:3px solid var(--ink);outline-offset:1px;z-index:1}
 .blk.dim{opacity:.18}
 @media (max-width:1000px){.calwrap{grid-template-columns:minmax(0,1fr)}.orders{max-height:none}}
@@ -167,11 +168,16 @@ select.sel{height:34px}
 const DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 // ---- Teams and machines (the usual numbers). Names match Katana's operators and equipment.
 const resources=[
-  {id:1,name:'Kitchen staff',kind:'staff',units:5,hours:9,days:'12345'},
-  {id:3,name:'iCombi',kind:'machine',units:2,hours:9,days:'12345'},
-  {id:4,name:'iVario',kind:'machine',units:2,hours:9,days:'12345'},
-  {id:5,name:'Blast chiller',kind:'machine',units:1,hours:9,days:'12345'},
+  {id:1,name:'Kitchen staff',kind:'staff'},
+  {id:3,name:'iCombi',kind:'machine'},
+  {id:4,name:'iVario',kind:'machine'},
+  {id:5,name:'Blast chiller',kind:'machine'},
 ];
+// Each person and each machine, by name. Recipes ask for a type of machine (any iCombi); the calendar picks which one.
+const P_=(name,hours,days,auto=true)=>({name,hours,days,auto});
+const people=[P_('Jorgina',9,'12345'),P_('Mohand',9,'12345'),P_('Ali',9,'12345'),P_('Abdul',9,'12345'),P_('Yosef',9,'12345'),P_('Micky',9,'12345',false)];
+const M_=(name,type,hours,days)=>({name,type,hours,days});
+const machines=[M_('iCombi 110',3,9,'12345'),M_('iCombi 111',3,9,'12345'),M_('iVario 1',4,9,'12345'),M_('iVario 2',4,9,'12345'),M_('Blast chiller',5,9,'12345')];
 const K=1,OV=3,VA=4,CH=5;
 // ---- Recipes: sub-recipes, each with hands-on tasks and machine steps
 // task: minutes per `per` portions (+ setup once per production run), done by a team
@@ -203,7 +209,8 @@ const dishes=[
     {name:'Mashed potatoes',mo:'MO-1531',amt:'60 kg',tasks:[T('Prep',K,90,0,100,'Mohand')],steps:[S(VA,300,40,'one pan')]},
     {name:'Plate & pack',mo:'SO-301/4',final:true,tasks:[T('Plate',K,0,100,100),T('Pack',K,0,22,100)],steps:[]}]},
 ];
-const defHours=(r,d)=>r.days.includes(String(d))?r.units*r.hours:0;
+const defHours=(r,d)=>(r.kind==='staff'?people.filter(p=>p.auto):machines.filter(m=>m.type===r.id)).filter(x=>x.days.includes(String(d))).reduce((t,x)=>t+x.hours,0);
+const members=r=>r.kind==='staff'?people.filter(p=>p.auto).map(p=>p.name):machines.filter(m=>m.type===r.id).map(m=>m.name);
 const resName=id=>resources.find(r=>r.id==id)?.name??'?';
 
 // ---- Time maths for one dish at a given number of portions
@@ -334,7 +341,7 @@ function viewWeek(w){
     <li>“Worth doing” spots a part-full last cycle and says how many more portions would fill it, and what that costs in other time.</li>
   </ol></details>`;
   const hrs=document.getElementById('hrs');
-  hrs.innerHTML=resources.map(r=>`<tr><td style="white-space:nowrap">${esc(r.name)}<div class="small">${r.kind==='staff'?'Staff':'Machine'} · usually ${num(r.units)} × ${num(r.hours)} h</div></td>
+  hrs.innerHTML=resources.map(r=>`<tr><td style="white-space:nowrap">${esc(r.name)}<div class="small">${esc(members(r).join(', ')||'none set up')}</div></td>
     ${DAYS.map((_,i)=>{const k=r.id+':'+(i+1);return `<td class="n" style="padding-left:4px;padding-right:4px"><input class="num" data-h="${k}" inputmode="decimal" value="${w.hours[k]}" ${ed?'':'disabled'}></td>`}).join('')}
     <td class="n" data-tot="${r.id}"></td></tr>`).join('');
   const dish=document.getElementById('dish');
@@ -433,44 +440,56 @@ function viewRecipe(d){
   draw();
 }
 
-// ---- Teams and machines
+// ---- Teams and machines: every person and machine by name
 function viewSetup(){
-  page.innerHTML=`<div><h1>Production planning</h1><p class="sub">The usual hours. Each week's plan starts from these and can be adjusted for that week.</p></div>${tabs('setup')}
-  <section class="card scroll"><div class="card-h"><h2>Teams and machines</h2><span class="small">Hours a day = units × hours, on working days</span></div>
-    <table><thead><tr><th>Name</th><th>Type</th><th class="n">Units</th><th class="n">Hours a day</th><th>Working days</th><th class="n">Hours a week</th></tr></thead><tbody id="res"></tbody></table></section>
-  <p class="note">Units = people on shift, or number of machines. Two combi ovens = 2 units, so two cycles can run at once.</p>`;
-  const res=document.getElementById('res');
-  res.innerHTML=resources.map(r=>`<tr data-r="${r.id}"><td style="white-space:nowrap;font-weight:500">${esc(r.name)}</td>
-    <td>${r.kind==='staff'?'Staff':'Machine'}</td>
-    <td class="n"><input class="num" data-f="units" value="${r.units}" inputmode="decimal"></td>
-    <td class="n"><input class="num" data-f="hours" value="${r.hours}" inputmode="decimal"></td>
-    <td class="days">${DAYS.map((d,i)=>`<label><input type="checkbox" data-day="${i+1}" ${r.days.includes(String(i+1))?'checked':''}>${d.slice(0,2)}</label>`).join('')}</td>
-    <td class="n" data-wk></td></tr>`).join('');
-  const tot=()=>res.querySelectorAll('tr').forEach(tr=>{const r=resources.find(x=>x.id==tr.dataset.r);let t=0;for(let d=1;d<=7;d++)t+=defHours(r,d);tr.querySelector('[data-wk]').textContent=num(t)+' h'});
-  tot();
-  res.oninput=e=>{const tr=e.target.closest('tr'),r=resources.find(x=>x.id==tr.dataset.r);
-    if(e.target.dataset.f)r[e.target.dataset.f]=Math.max(0,Number(e.target.value)||0);
-    if(e.target.dataset.day)r.days=[...tr.querySelectorAll('[data-day]')].filter(c=>c.checked).map(c=>c.dataset.day).join('');tot()};
+  const dayBoxes=(x,k)=>DAYS.map((d,i)=>`<label><input type="checkbox" data-${k}="${i+1}" ${x.days.includes(String(i+1))?'checked':''}>${d.slice(0,2)}</label>`).join('');
+  const wk=x=>num([...x.days].length*x.hours)+' h';
+  page.innerHTML=`<div><h1>Production planning</h1><p class="sub">Everyone and every machine by name, with their usual hours. The calendar books them by name; week plans add them up.</p></div>${tabs('setup')}
+  <section class="card scroll"><div class="card-h"><h2>People</h2><span class="small">Names match the operators in Katana</span></div>
+    <table><thead><tr><th>Name</th><th class="n">Hours a day</th><th>Working days</th><th>Plan their time</th><th class="n">Hours a week</th></tr></thead><tbody id="ppl">
+    ${people.map((x,i)=>`<tr data-i="${i}"><td><input class="txt" data-f="name" value="${esc(x.name)}"></td><td class="n"><input class="num" data-f="hours" value="${x.hours}" inputmode="decimal"></td>
+      <td class="days">${dayBoxes(x,'day')}</td><td><label class="days"><input type="checkbox" data-f="auto" ${x.auto?'checked':''}> Book on calendar</label></td><td class="n" data-wk>${wk(x)}</td></tr>`).join('')}
+    <tr><td colspan="5"><button class="link" id="addP">+ Add person</button></td></tr></tbody></table></section>
+  <section class="card scroll"><div class="card-h"><h2>Machines</h2><span class="small">Each one by the name you use in the kitchen</span></div>
+    <table><thead><tr><th>Name</th><th>Type</th><th class="n">Hours a day</th><th>Working days</th><th class="n">Hours a week</th></tr></thead><tbody id="mch">
+    ${machines.map((x,i)=>`<tr data-i="${i}"><td><input class="txt" data-f="name" value="${esc(x.name)}"></td>
+      <td><select class="sel" data-f="type">${resources.filter(r=>r.kind==='machine').map(r=>`<option value="${r.id}" ${r.id===x.type?'selected':''}>${esc(r.name)}</option>`).join('')}</select></td>
+      <td class="n"><input class="num" data-f="hours" value="${x.hours}" inputmode="decimal"></td><td class="days">${dayBoxes(x,'day')}</td><td class="n" data-wk>${wk(x)}</td></tr>`).join('')}
+    <tr><td colspan="5"><button class="link" id="addM">+ Add machine</button></td></tr></tbody></table></section>
+  <p class="note">Recipe times ask for a type of machine (“any iCombi”), so a load can go in whichever one is free. Untick “Book on calendar” for someone who runs the kitchen rather than cooking, like Micky. Days off and shorter days show as grey on the calendar.</p>`;
+  const bind=(id,list)=>{const tb=document.getElementById(id);
+    tb.onchange=e=>{const tr=e.target.closest('tr[data-i]');if(!tr)return;const x=list[tr.dataset.i],f=e.target.dataset.f;
+      if(f==='name')x.name=e.target.value.trim()||x.name;else if(f==='hours')x.hours=Math.min(9,Math.max(0,+e.target.value||0));else if(f==='type')x.type=+e.target.value;else if(f==='auto')x.auto=e.target.checked;
+      if(e.target.dataset.day)x.days=[...tr.querySelectorAll('[data-day]')].filter(c=>c.checked).map(c=>c.dataset.day).join('');
+      tr.querySelector('[data-wk]').textContent=wk(x)}};
+  bind('ppl',people);bind('mch',machines);
+  document.getElementById('addP').onclick=()=>{people.push(P_('New person',9,'12345'));viewSetup()};
+  document.getElementById('addM').onclick=()=>{machines.push(M_('New machine',3,9,'12345'));viewSetup()};
 }
 
 // ---- Production calendar: next week's Katana MOs, split into machine batches, laid out per person and machine
-const STAFF=['Jorgina','Mohand','Ali','Abdul','Yosef','Micky'];
-const AUTO_STAFF=STAFF.filter(s=>s!=='Micky'); // Micky runs the kitchen: not auto-booked
 const RESERVED=[...new Set(dishes.flatMap(d=>d.subs.flatMap(s=>s.tasks.map(t=>t.who)).filter(Boolean)))];
-const EQUIP={[VA]:['iVario 1','iVario 2'],[OV]:['iCombi 1','iCombi 2'],[CH]:['Blast chiller']};
+
 const DAYLEN=540,START=7,CAL_DAYS=['Mon 7','Tue 8','Wed 9','Thu 10','Fri 11'];
 const clock=t=>{const d=Math.floor(t/DAYLEN),m=Math.round(t%DAYLEN)+START*60;return `${CAL_DAYS[Math.min(d,4)]?.split(' ')[0]??'Next week'} ${Math.floor(m/60)}:${String(m%60).padStart(2,'0')}`};
 const short=mo=>mo.replace('MO-','').replace('SO-','');
+let STAFF,AUTO_STAFF,EQUIP;
 function schedule(){
+  STAFF=people.map(p=>p.name);AUTO_STAFF=people.filter(p=>p.auto).map(p=>p.name);
+  EQUIP={};for(const t of [VA,OV,CH])EQUIP[t]=machines.filter(m=>m.type===t).map(m=>m.name);
   // Each person and machine keeps a list of booked times; a job goes in the earliest gap that fits it.
-  const busyOf={};[...STAFF,...Object.values(EQUIP).flat()].forEach(r=>busyOf[r]=[]);
+  const busyOf={};[...STAFF,...machines.map(m=>m.name)].forEach(r=>busyOf[r]=[]);
   const slot=(r,ready,dur)=>{let t=ready;for(const [a,b] of busyOf[r]){if(t+dur<=a+1e-6)break;if(b>t)t=b}return t};
   const book=(r,start,dur,info)=>{busyOf[r].push([start,start+dur]);busyOf[r].sort((x,y)=>x[0]-y[0]);blocks.push({row:r,start,end:start+dur,...info});return start+dur};
   const blocks=[],result=[];
+  // days off and short days are booked out first, shown grey
+  for(const x of [...people,...machines])for(let d=0;d<5;d++){
+    const from=x.days.includes(String(d+1))?Math.min(DAYLEN,x.hours*60):0;
+    if(from<DAYLEN)book(x.name,d*DAYLEN+from,DAYLEN-from,{off:true,kind:'off',label:from?'Finishes early':'Day off'});}
   // earliest start wins; on a tie, the person with the least booked so far (people Katana names on a step are kept for it)
   const load=r=>busyOf[r].reduce((x,[a,b])=>x+b-a,0)+(RESERVED.includes(r)?600:0);
   const best=(pool,ready,dur)=>pool.reduce((a,r)=>{const t=slot(r,ready,dur);return t<a.t-1e-6||(Math.abs(t-a.t)<1e-6&&load(r)<load(a.r))?{r,t}:a},{r:null,t:Infinity});
-  const person=(ready,dur,who,info)=>{const b=best(who?[who]:AUTO_STAFF,ready,dur);return book(b.r,b.t,dur,info)};
+  const person=(ready,dur,who,info)=>{const b=best(who&&busyOf[who]?[who]:AUTO_STAFF,ready,dur);return book(b.r,b.t,dur,info)};
   const machine=(res,ready,dur,info)=>{const b=best(EQUIP[res],ready,dur);return book(b.r,b.t,dur,info)};
   for(const d of [...dishes].sort((a,b)=>a.due-b.due)){
     const q=d.usual,outs={};
@@ -501,7 +520,7 @@ function viewCalendar(){
   const {blocks,result}=schedule();
   const dayW=260*calZoom,W=dayW*5,X=t=>t/DAYLEN*dayW;
   const rows=[{h:'Staff, 7am to 4pm'},...STAFF.map(s=>({r:s})),{h:'Equipment'},...Object.values(EQUIP).flat().map(s=>({r:s}))];
-  const busy=r=>blocks.filter(b=>b.row===r).reduce((t,b)=>t+b.end-b.start,0);
+  const busy=r=>blocks.filter(b=>b.row===r&&!b.off).reduce((t,b)=>t+b.end-b.start,0);
   const late=result.filter(r=>r.late);
   const seg=b=>{const out=[];let s=b.start;while(s<b.end-1e-6){const e=Math.min(b.end,(Math.floor(s/DAYLEN+1e-9)+1)*DAYLEN);out.push([s,e]);s=e}return out};
   const sel=calSel!=null?blocks[calSel]:null;
@@ -532,8 +551,8 @@ function viewCalendar(){
       ${sel?`<div class="calinfo" style="--c:${sel.d.colour}"><b>${esc(sel.d.name)}</b> · ${esc(sel.s.name)} (${esc(sel.s.mo)}) · ${esc(sel.label)}${sel.batch?' batch '+sel.batch:''} · ${num(sel.qty,0)} portions${sel.fill!=null&&sel.fill<0.999?` <span class="warn">${pct(sel.fill)} full</span>`:''} · ${esc(sel.row)} · ${clock(sel.start)} to ${clock(sel.end)} <button class="link" id="closeSel">Close</button></div>`:'<div class="calinfo muted">Tap a block to see what it is. Tap a dish above to pick it out.</div>'}
       <div class="calscroll"><div class="calgrid" style="width:${W+150}px">
         <div class="calhead"><div class="lab0">Week of 7 Dec</div>${CAL_DAYS.map((n,i)=>{const due=dishes.filter(d=>d.due===i);return `<div class="dayh ${due.length?'due':''}" style="width:${dayW}px"><b>${n}${due.length?' · deliveries 8:00':''}</b><div class="ticks">${[7,9,11,13,15].map(h=>`<span style="left:${(h-START)/9*100}%">${h>12?h-12:h}</span>`).join('')}</div></div>`}).join('')}</div>
-        ${rows.map(r=>r.h?`<div class="calsec">${r.h}</div>`:`<div class="calrow"><div class="lab0"><b>${esc(r.r)}</b><span class="small">${r.r==='Micky'&&!busy(r.r)?'not auto-booked':busy(r.r)?hm(busy(r.r))+' this week':'free all week'}</span></div>
-          <div class="lane" style="width:${W}px">${blocks.map((b,i)=>b.row!==r.r?'':seg(b).map(([s,e])=>{const w=Math.max(4,X(e-s)-2);
+        ${rows.map(r=>r.h?`<div class="calsec">${r.h}</div>`:`<div class="calrow"><div class="lab0"><b>${esc(r.r)}</b><span class="small">${people.some(p=>p.name===r.r&&!p.auto)&&!busy(r.r)?'not auto-booked':busy(r.r)?hm(busy(r.r))+' this week':'free all week'}</span></div>
+          <div class="lane" style="width:${W}px">${blocks.map((b,i)=>b.row!==r.r?'':b.off?seg(b).map(([s,e])=>`<div class="offblk" style="left:${X(s)}px;width:${X(e-s)}px">${X(e-s)>70?esc(b.label):''}</div>`).join(''):seg(b).map(([s,e])=>{const w=Math.max(4,X(e-s)-2);
             return `<button class="blk ${b.kind} ${calSel===i?'sel':''} ${calDish&&calDish!==b.d.id?'dim':''}" data-b="${i}" style="left:${X(s)+1}px;width:${w}px;--c:${b.d.colour}" title="${esc(b.d.name+' · '+b.s.name+' · '+b.label+(b.batch?' '+b.batch:''))}">${w>34?`<span class="no">${esc(short(b.s.mo))}</span>`:''}${w>90?`<span class="tx">${esc(b.label+(b.batch?' '+b.batch:'')+' · '+(b.kind==='final'?b.d.name:b.s.name))}</span>`:''}</button>`}).join('')).join('')}</div></div>`).join('')}
       </div></div>
     </section>
