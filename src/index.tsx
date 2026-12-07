@@ -7,6 +7,8 @@ import { Shell } from './shared/layout';
 import { googleRoutes } from './shared/google';
 import { loginRoutes } from './shared/login';
 import { settingsRoutes } from './shared/settings';
+import { itemRoutes } from './modules/production/items';
+import { productionRoutes } from './modules/production/routes';
 import type { AppEnv } from './shared/types';
 
 const app = new Hono<AppEnv>();
@@ -36,6 +38,12 @@ app.get('/', (c) =>
         <p class="sub">KoMeals Platform. Modules are switched on here as they are built.</p>
       </div>
       <div class="tiles">
+        <a class="card tile" href="/production" style="text-decoration:none;color:inherit">
+          <div class="k">Production</div>
+          <div class="v" style="font-size:16px">
+            <span class="pill green">Items and Teams &amp; machines</span>
+          </div>
+        </a>
         <div class="card tile">
           <div class="k">Planner</div>
           <div class="v" style="font-size:16px">
@@ -60,5 +68,7 @@ app.get('/', (c) =>
 );
 
 app.route('/settings', settingsRoutes);
+app.route('/items', itemRoutes);
+app.route('/production', productionRoutes);
 
 export default app;

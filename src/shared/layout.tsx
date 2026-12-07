@@ -80,8 +80,8 @@ type NavItem = { href: string; label: string; soon?: boolean; adminOnly?: boolea
 // Agreed sidebar (CLAUDE.md). Items marked soon are placeholders until their module is built.
 const MAIN: NavItem[] = [
   { href: '/', label: 'Home' },
-  { href: '/inventory', label: 'Inventory', soon: true },
-  { href: '/production', label: 'Production', soon: true },
+  { href: '/items', label: 'Items' },
+  { href: '/production', label: 'Production' },
   { href: '/planner', label: 'Planner', soon: true },
   { href: '/sales', label: 'Sales', soon: true },
   { href: '/purchases', label: 'Purchases', soon: true },
