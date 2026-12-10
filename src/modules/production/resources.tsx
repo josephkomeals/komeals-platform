@@ -5,7 +5,7 @@ import { Hono } from 'hono';
 import { Shell } from '../../shared/layout';
 import { audit } from '../../shared/auth';
 import type { AppEnv } from '../../shared/types';
-import { DAYS, Flash, MACHINE_TYPES, editorsOnlyForPosts, fmtNum, loadResources, numField, withMsg, type Resource } from './common';
+import { DAYS, Flash, KOSHER, KosherPill, isKosher, kosherLabel, MACHINE_TYPES, editorsOnlyForPosts, fmtNum, loadResources, numField, withMsg, type Resource } from './common';
 
 export const resourceRoutes = new Hono<AppEnv>();
 resourceRoutes.use('*', editorsOnlyForPosts);
@@ -40,7 +40,15 @@ function ResourceRow(props: { r: Resource; canEdit: boolean; editing: boolean })
         <td>
           <b>{r.name}</b>
         </td>
-        <td>{r.kind === 'person' ? 'Person' : r.machine_type}</td>
+        <td>
+          {r.kind === 'person' ? (
+            'Person'
+          ) : (
+            <>
+              {r.machine_type} <KosherPill k={r.kosher} />
+            </>
+          )}
+        </td>
         <td>{fmtNum(r.hours_per_day)} h</td>
         <td>{daysText(r.days)}</td>
         <td>
@@ -75,6 +83,18 @@ function ResourceRow(props: { r: Resource; canEdit: boolean; editing: boolean })
               <select name="machine_type">
                 {MACHINE_TYPES.map((t) => (
                   <option selected={t === r.machine_type}>{t}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {r.kind === 'machine' && (
+            <label>
+              Pareve or Meaty
+              <select name="kosher">
+                {KOSHER.map((k) => (
+                  <option value={k} selected={k === r.kosher}>
+                    {kosherLabel(k)}
+                  </option>
                 ))}
               </select>
             </label>
@@ -146,7 +166,7 @@ resourceRoutes.get('/', async (c) => {
           <a href="/production">Production</a> /
         </p>
         <h1>Teams &amp; machines</h1>
-        <p class="sub">Each person and each machine by name. Item pages pick from these when you say who does a task.</p>
+        <p class="sub">Each person and each machine by name. Every machine is Pareve or Meaty, and an item only goes in machines of its own kind. Item pages pick from these when you say who does a task.</p>
       </div>
       <Flash msg={c.req.query('msg')} err={c.req.query('err')} />
       <section class="card" style="overflow:hidden">
@@ -177,6 +197,15 @@ resourceRoutes.get('/', async (c) => {
                 <option value="person">Person</option>
                 {MACHINE_TYPES.map((t) => (
                   <option value={`machine:${t}`}>Machine: {t}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Machines: Pareve or Meaty
+              <select name="kosher">
+                <option value="">Not a machine</option>
+                {KOSHER.map((k) => (
+                  <option value={k}>{kosherLabel(k)}</option>
                 ))}
               </select>
             </label>
@@ -213,14 +242,16 @@ resourceRoutes.post('/', async (c) => {
   if (isMachine && !MACHINE_TYPES.includes(machineType as (typeof MACHINE_TYPES)[number]))
     return c.redirect(withMsg(PATH, 'Pick a machine type.', false));
   if (Number.isNaN(hours) || hours > 24) return c.redirect(withMsg(PATH, 'Hours a day is a number from 0 to 24.', false));
+  const kosher = String(f.kosher ?? '');
+  if (isMachine && !isKosher(kosher)) return c.redirect(withMsg(PATH, 'Say whether the machine is Pareve or Meaty.', false));
   if (await c.env.DB.prepare('SELECT 1 FROM prod_resources WHERE name = ?').bind(name).first())
     return c.redirect(withMsg(PATH, `There's already one called ${name}.`, false));
   const res = await c.env.DB.prepare(
-    'INSERT INTO prod_resources (name, kind, machine_type, hours_per_day, days) VALUES (?, ?, ?, ?, ?)',
+    'INSERT INTO prod_resources (name, kind, machine_type, kosher, hours_per_day, days) VALUES (?, ?, ?, ?, ?, ?)',
   )
-    .bind(name, isMachine ? 'machine' : 'person', machineType, hours, days)
+    .bind(name, isMachine ? 'machine' : 'person', machineType, isMachine ? kosher : null, hours, days)
     .run();
-  await audit(c.env.DB, c.get('user')!.id, 'prod_resource', res.meta.last_row_id, 'create', { name, machineType, hours, days });
+  await audit(c.env.DB, c.get('user')!.id, 'prod_resource', res.meta.last_row_id, 'create', { name, machineType, kosher: isMachine ? kosher : null, hours, days });
   return c.redirect(withMsg(PATH, `Added ${name}.`));
 });
 
@@ -237,20 +268,23 @@ resourceRoutes.post('/:id', async (c) => {
   if (Number.isNaN(hours) || hours > 24) return c.redirect(withMsg(back, 'Hours a day is a number from 0 to 24.', false));
   if (machineType && !MACHINE_TYPES.includes(machineType as (typeof MACHINE_TYPES)[number]))
     return c.redirect(withMsg(back, 'Pick a machine type.', false));
+  const kosher = before.kind === 'machine' ? String(f.kosher ?? '') : null;
+  if (kosher !== null && !isKosher(kosher)) return c.redirect(withMsg(back, 'Say whether the machine is Pareve or Meaty.', false));
   if (await c.env.DB.prepare('SELECT 1 FROM prod_resources WHERE name = ? AND id != ?').bind(name, id).first())
     return c.redirect(withMsg(back, `There's already one called ${name}.`, false));
   const after = {
     name,
     machine_type: machineType,
+    kosher,
     hours_per_day: hours,
     days: readDays(f),
     auto_book: before.kind === 'person' ? (f.auto_book ? 1 : 0) : 0,
     active: f.active ? 1 : 0,
   };
   await c.env.DB.prepare(
-    'UPDATE prod_resources SET name = ?, machine_type = ?, hours_per_day = ?, days = ?, auto_book = ?, active = ? WHERE id = ?',
+    'UPDATE prod_resources SET name = ?, machine_type = ?, kosher = ?, hours_per_day = ?, days = ?, auto_book = ?, active = ? WHERE id = ?',
   )
-    .bind(after.name, after.machine_type, after.hours_per_day, after.days, after.auto_book, after.active, id)
+    .bind(after.name, after.machine_type, after.kosher, after.hours_per_day, after.days, after.auto_book, after.active, id)
     .run();
   const { id: _id, kind: _k, created_at: _c, ...was } = before as Resource & { created_at: string };
   await audit(c.env.DB, c.get('user')!.id, 'prod_resource', id, 'update', { before: was, after });

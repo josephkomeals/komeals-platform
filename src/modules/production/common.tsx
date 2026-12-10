@@ -4,6 +4,13 @@ import type { MiddlewareHandler } from 'hono';
 import type { AppEnv } from '../../shared/types';
 
 export const MACHINE_TYPES = ['iCombi', 'iVario', 'Blast chiller'] as const;
+export const KOSHER = ['pareve', 'meaty'] as const;
+export type Kosher = (typeof KOSHER)[number];
+export const kosherLabel = (k: string | null | undefined) => (k === 'pareve' ? 'Pareve' : k === 'meaty' ? 'Meaty' : 'Not set');
+export const isKosher = (k: string): k is Kosher => (KOSHER as readonly string[]).includes(k);
+export function KosherPill(props: { k: string | null | undefined }) {
+  return <span class={`pill ${props.k === 'pareve' ? 'blue' : props.k === 'meaty' ? 'red' : 'orange'}`}>{kosherLabel(props.k)}</span>;
+}
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export type Resource = {
@@ -11,6 +18,7 @@ export type Resource = {
   name: string;
   kind: 'person' | 'machine';
   machine_type: string | null;
+  kosher: string | null;
   hours_per_day: number;
   days: string;
   auto_book: number;

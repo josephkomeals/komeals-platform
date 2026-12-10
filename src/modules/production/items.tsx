@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { Shell } from '../../shared/layout';
 import { audit } from '../../shared/auth';
 import type { AppEnv } from '../../shared/types';
-import { Flash, MACHINE_TYPES, editorsOnlyForPosts, fmtNum, fmtWhen, loadResources, numField, withMsg, type Resource } from './common';
+import { Flash, KOSHER, KosherPill, isKosher, kosherLabel, MACHINE_TYPES, editorsOnlyForPosts, fmtNum, fmtWhen, loadResources, numField, withMsg, type Resource } from './common';
 import { fetchKatanaProducts } from './katana';
 
 export const itemRoutes = new Hono<AppEnv>();
@@ -55,7 +55,7 @@ itemRoutes.get('/', async (c) => {
   }
   const rows = (
     await c.env.DB.prepare(
-      `SELECT i.*, p.updated_at AS prod_updated,
+      `SELECT i.*, p.updated_at AS prod_updated, p.kosher AS kosher,
          (SELECT COUNT(*) FROM item_tasks t WHERE t.item_id = i.id) AS n_tasks,
          (SELECT COUNT(*) FROM item_steps s WHERE s.item_id = i.id) AS n_steps
        FROM items i LEFT JOIN item_production p ON p.item_id = i.id
@@ -63,7 +63,7 @@ itemRoutes.get('/', async (c) => {
        ORDER BY i.name LIMIT 300`,
     )
       .bind(...binds)
-      .all<Item & { prod_updated: string | null; n_tasks: number; n_steps: number }>()
+      .all<Item & { prod_updated: string | null; kosher: string | null; n_tasks: number; n_steps: number }>()
   ).results;
   const stats = await c.env.DB.prepare(
     `SELECT COUNT(*) AS n, MAX(synced_at) AS last, (SELECT COUNT(*) FROM item_production) AS with_prod FROM items`,
@@ -121,6 +121,7 @@ itemRoutes.get('/', async (c) => {
                 <th>SKU</th>
                 <th>Category</th>
                 <th>Unit</th>
+                <th>Pareve / Meaty</th>
                 <th>Production info</th>
               </tr>
             </thead>
@@ -133,6 +134,7 @@ itemRoutes.get('/', async (c) => {
                   <td>{r.sku ?? <span class="muted">None</span>}</td>
                   <td>{r.category ?? ''}</td>
                   <td>{unit(r)}</td>
+                  <td>{r.prod_updated ? <KosherPill k={r.kosher} /> : ''}</td>
                   <td>
                     {r.prod_updated ? (
                       <span class="pill green">
@@ -199,7 +201,7 @@ async function loadItem(db: D1Database, id: number) {
   const prod = await db
     .prepare('SELECT p.*, u.name AS by_name FROM item_production p LEFT JOIN users u ON u.id = p.updated_by WHERE p.item_id = ?')
     .bind(id)
-    .first<{ notes: string | null; updated_at: string; by_name: string | null }>();
+    .first<{ notes: string | null; kosher: string | null; updated_at: string; by_name: string | null }>();
   const tasks = (await db.prepare('SELECT * FROM item_tasks WHERE item_id = ? ORDER BY rank').bind(id).all<Task>()).results;
   const steps = (await db.prepare('SELECT * FROM item_steps WHERE item_id = ? ORDER BY rank').bind(id).all<Step>()).results;
   return { item, prod, tasks, steps };
@@ -250,9 +252,9 @@ itemRoutes.get('/:id{[0-9]+}', async (c) => {
           )}
         </div>
         {editing ? (
-          <ProductionForm id={id} unit={u} tasks={tasks} steps={steps} notes={prod?.notes ?? ''} people={people} machines={machines} />
+          <ProductionForm id={id} unit={u} tasks={tasks} steps={steps} notes={prod?.notes ?? ''} kosher={prod?.kosher ?? null} people={people} machines={machines} />
         ) : prod ? (
-          <ProductionView unit={u} tasks={tasks} steps={steps} notes={prod.notes} byId={byId} tryQty={tryQty} id={id} />
+          <ProductionView unit={u} tasks={tasks} steps={steps} notes={prod.notes} kosher={prod.kosher} byId={byId} tryQty={tryQty} id={id} />
         ) : (
           <p class="card-b muted">
             No production info yet.{' '}
@@ -270,6 +272,7 @@ function ProductionView(props: {
   tasks: Task[];
   steps: Step[];
   notes: string | null;
+  kosher: string | null;
   byId: Map<number, Resource>;
   tryQty: number;
 }) {
@@ -283,7 +286,13 @@ function ProductionView(props: {
   };
   return (
     <>
-      <div class="card-b">
+      <div class="card-b row" style="align-items:center;justify-content:space-between">
+        <span>
+          <KosherPill k={props.kosher} />{' '}
+          <span class="muted">
+            {props.kosher ? `Only goes in ${kosherLabel(props.kosher)} machines.` : 'Set Pareve or Meaty so the planner knows which machines it can use.'}
+          </span>
+        </span>
         <form class="row" method="get" action={`/items/${props.id}`}>
           <label>
             Work it out for
@@ -352,7 +361,7 @@ function ProductionView(props: {
               return (
                 <tr>
                   <td>{i + 1}</td>
-                  <td>{name(s.resource_id) ?? `Any ${s.machine_type}`}</td>
+                  <td>{name(s.resource_id) ?? `Any ${props.kosher ? kosherLabel(props.kosher) + ' ' : ''}${s.machine_type}`}</td>
                   <td>
                     {fmtNum(s.qty_per_cycle)} {u}
                     {s.load_note && <span class="muted"> ({s.load_note})</span>}
@@ -402,6 +411,7 @@ function ProductionForm(props: {
   tasks: Task[];
   steps: Step[];
   notes: string;
+  kosher: string | null;
   people: Resource[];
   machines: Resource[];
 }) {
@@ -411,7 +421,21 @@ function ProductionForm(props: {
   const small = 'width:90px';
   return (
     <form method="post" action={`/items/${props.id}/production`}>
-      <div class="card-h">
+      <div class="card-b">
+        <label style="max-width:260px">
+          Pareve or Meaty
+          <select name="kosher">
+            <option value="">Pick one</option>
+            {KOSHER.map((k) => (
+              <option value={k} selected={props.kosher === k}>
+                {kosherLabel(k)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p class="muted" style="font-size:13px;margin:6px 0 0">Machine steps can only use machines of the same kind.</p>
+      </div>
+      <div class="card-h" style="border-top:1px solid var(--line)">
         <h2>Tasks, in order</h2>
         <span class="muted" style="font-size:13px">Time = setup once + minutes per amount. Leave a row blank to skip it.</span>
       </div>
@@ -492,7 +516,7 @@ function ProductionForm(props: {
                   ))}
                   {props.machines.map((m) => (
                     <option value={`res:${m.id}`} selected={s?.resource_id === m.id}>
-                      {m.name}
+                      {m.name} ({kosherLabel(m.kosher)})
                       {m.active ? '' : ' (inactive)'}
                     </option>
                   ))}
@@ -547,6 +571,9 @@ itemRoutes.post('/:id{[0-9]+}/production', async (c) => {
   const nTasks = data.tasks.length + BLANK_TASKS;
   const nSteps = data.steps.length + BLANK_STEPS;
 
+  const kosher = s('kosher');
+  if (!isKosher(kosher)) return c.redirect(withMsg(back, 'Say whether this item is Pareve or Meaty.', false));
+
   const tasks: (Task & { rank: number })[] = [];
   for (let i = 0; i < nTasks; i++) {
     const name = s(`t${i}_name`);
@@ -573,6 +600,10 @@ itemRoutes.post('/:id{[0-9]+}/production', async (c) => {
     else if (m.startsWith('res:')) {
       const r = byId.get(Number(m.slice(4)));
       if (r?.kind !== 'machine' || !r.machine_type) return c.redirect(withMsg(back, `${label}: pick a machine.`, false));
+      if (r.kosher !== kosher)
+        return c.redirect(
+          withMsg(back, `${label}: ${r.name} is ${kosherLabel(r.kosher)}, but this item is ${kosherLabel(kosher)}. Pick a ${kosherLabel(kosher)} machine.`, false),
+        );
       rid = r.id;
       machineType = r.machine_type;
     } else return c.redirect(withMsg(back, `${label}: pick a machine.`, false));
@@ -612,17 +643,17 @@ itemRoutes.post('/:id{[0-9]+}/production', async (c) => {
     ),
     db
       .prepare(
-        `INSERT INTO item_production (item_id, notes, updated_by, updated_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT(item_id) DO UPDATE SET notes = excluded.notes, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+        `INSERT INTO item_production (item_id, notes, kosher, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(item_id) DO UPDATE SET notes = excluded.notes, kosher = excluded.kosher, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
       )
-      .bind(id, notes, userId, now),
+      .bind(id, notes, kosher, userId, now),
   ]);
   const strip = <T extends { id?: number; item_id?: number; rank?: number }>(rows: T[]) =>
     rows.map(({ id: _i, item_id: _it, rank: _r, ...rest }) => rest);
   await audit(db, userId, 'item_production', id, data.prod ? 'update' : 'create', {
     item: data.item.name,
-    before: data.prod ? { notes: data.prod.notes, tasks: strip(data.tasks), steps: strip(data.steps) } : null,
-    after: { notes, tasks: strip(tasks), steps: strip(steps) },
+    before: data.prod ? { notes: data.prod.notes, kosher: data.prod.kosher, tasks: strip(data.tasks), steps: strip(data.steps) } : null,
+    after: { notes, kosher, tasks: strip(tasks), steps: strip(steps) },
   });
   return c.redirect(withMsg(`/items/${id}`, 'Production info saved.'));
 });
