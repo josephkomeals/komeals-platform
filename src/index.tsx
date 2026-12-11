@@ -7,6 +7,9 @@ import { Shell } from './shared/layout';
 import { googleRoutes } from './shared/google';
 import { loginRoutes } from './shared/login';
 import { settingsRoutes } from './shared/settings';
+import { missingMigrations } from './shared/migrations';
+import { itemRoutes } from './modules/production/items';
+import { productionRoutes } from './modules/production/routes';
 import type { AppEnv } from './shared/types';
 
 const app = new Hono<AppEnv>();
@@ -21,7 +24,11 @@ app.use('*', async (c, next) => {
 app.use('*', sameOrigin);
 app.use('*', loadUser);
 
-app.get('/health', (c) => c.json({ ok: true, env: c.env.APP_ENV }));
+// Public health check. `db` says whether the database has every update (migration) this code needs.
+app.get('/health', async (c) => {
+  const missing = (await missingMigrations(c.env.DB)).map((m) => m.name);
+  return c.json({ ok: missing.length === 0, env: c.env.APP_ENV, db: missing.length ? { missing } : 'up to date' }, missing.length ? 503 : 200);
+});
 
 app.route('/', loginRoutes);
 app.route('/', googleRoutes);
@@ -36,6 +43,12 @@ app.get('/', (c) =>
         <p class="sub">KoMeals Platform. Modules are switched on here as they are built.</p>
       </div>
       <div class="tiles">
+        <a class="card tile" href="/production" style="text-decoration:none;color:inherit">
+          <div class="k">Production</div>
+          <div class="v" style="font-size:16px">
+            <span class="pill green">Items and Teams &amp; machines</span>
+          </div>
+        </a>
         <div class="card tile">
           <div class="k">Planner</div>
           <div class="v" style="font-size:16px">
@@ -60,5 +73,7 @@ app.get('/', (c) =>
 );
 
 app.route('/settings', settingsRoutes);
+app.route('/items', itemRoutes);
+app.route('/production', productionRoutes);
 
 export default app;

@@ -1,0 +1,58 @@
+// Database updates (files in migrations/), bundled so the app can tell which are missing and apply them.
+// Wrangler records applied files in d1_migrations; applying here records them the same way.
+// Add each new migration file to this list.
+
+import m0001 from '../../migrations/0001_foundation.sql';
+import m0002 from '../../migrations/0002_google_login_and_tablets.sql';
+import m0003 from '../../migrations/0003_items_and_production_info.sql';
+import m0004 from '../../migrations/0004_pareve_and_meaty.sql';
+
+export const MIGRATIONS: { name: string; sql: string }[] = [
+  { name: '0001_foundation.sql', sql: m0001 },
+  { name: '0002_google_login_and_tablets.sql', sql: m0002 },
+  { name: '0003_items_and_production_info.sql', sql: m0003 },
+  { name: '0004_pareve_and_meaty.sql', sql: m0004 },
+];
+
+/** Split a migration file into statements: drop -- comments, split on ; at line ends. */
+export const statements = (sql: string) =>
+  sql
+    .split('\n')
+    .map((l) => l.replace(/--.*$/, ''))
+    .join('\n')
+    .split(/;\s*(?:\n|$)/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+export async function appliedMigrations(db: D1Database) {
+  try {
+    return (await db.prepare('SELECT name FROM d1_migrations ORDER BY id').all<{ name: string }>()).results.map((r) => r.name);
+  } catch {
+    return [];
+  }
+}
+
+export async function missingMigrations(db: D1Database) {
+  const applied = await appliedMigrations(db);
+  return MIGRATIONS.filter((m) => !applied.includes(m.name));
+}
+
+/** Applies each missing update in its own transaction, in order. Stops at the first failure. */
+export async function applyMissing(db: D1Database) {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE,
+       applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`,
+    )
+    .run();
+  const done: string[] = [];
+  for (const m of await missingMigrations(db)) {
+    try {
+      await db.batch([...statements(m.sql).map((s) => db.prepare(s)), db.prepare('INSERT INTO d1_migrations (name) VALUES (?)').bind(m.name)]);
+      done.push(m.name);
+    } catch (e) {
+      return { done, failed: m.name, error: (e as Error).message };
+    }
+  }
+  return { done };
+}

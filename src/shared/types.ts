@@ -12,6 +12,8 @@ export type AppEnv = {
     // Secrets (wrangler secret put). Until both are set, PIN login works on any device.
     GOOGLE_CLIENT_ID?: string;
     GOOGLE_CLIENT_SECRET?: string;
+    // Katana API key (Settings → API in Katana). Used read-only to copy items across.
+    KATANA_API_KEY?: string;
   };
   Variables: { user?: User };
 };
