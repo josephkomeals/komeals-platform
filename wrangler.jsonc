@@ -7,6 +7,8 @@
   "main": "src/index.tsx",
   "compatibility_date": "2026-10-20",
   "observability": { "enabled": true },
+  // migrations/*.sql are bundled as text so admins can apply missing database updates from Settings → Database.
+  "rules": [{ "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }],
   "vars": { "APP_ENV": "test", "ALLOWED_EMAIL_DOMAIN": "komeals.com" },
   "d1_databases": [
     {

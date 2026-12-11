@@ -96,6 +96,7 @@ const TEAM: NavItem[] = [
 const SETTINGS: NavItem[] = [
   { href: '/settings/users', label: 'Users', adminOnly: true },
   { href: '/settings/audit', label: 'Audit log', adminOnly: true },
+  { href: '/settings/database', label: 'Database', adminOnly: true },
 ];
 
 function Nav(props: { items: NavItem[]; path: string; user: User }) {

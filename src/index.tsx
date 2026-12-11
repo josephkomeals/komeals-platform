@@ -7,17 +7,10 @@ import { Shell } from './shared/layout';
 import { googleRoutes } from './shared/google';
 import { loginRoutes } from './shared/login';
 import { settingsRoutes } from './shared/settings';
+import { missingMigrations } from './shared/migrations';
 import { itemRoutes } from './modules/production/items';
 import { productionRoutes } from './modules/production/routes';
 import type { AppEnv } from './shared/types';
-
-// Database updates this code needs. Add each new file in migrations/ here.
-const EXPECTED_MIGRATIONS = [
-  '0001_foundation.sql',
-  '0002_google_login_and_tablets.sql',
-  '0003_items_and_production_info.sql',
-  '0004_pareve_and_meaty.sql',
-];
 
 const app = new Hono<AppEnv>();
 
@@ -33,10 +26,7 @@ app.use('*', loadUser);
 
 // Public health check. `db` says whether the database has every update (migration) this code needs.
 app.get('/health', async (c) => {
-  const applied = (
-    await c.env.DB.prepare("SELECT name FROM d1_migrations ORDER BY id").all<{ name: string }>().catch(() => ({ results: [] }))
-  ).results.map((r) => r.name);
-  const missing = EXPECTED_MIGRATIONS.filter((m) => !applied.includes(m));
+  const missing = (await missingMigrations(c.env.DB)).map((m) => m.name);
   return c.json({ ok: missing.length === 0, env: c.env.APP_ENV, db: missing.length ? { missing } : 'up to date' }, missing.length ? 503 : 200);
 });
 
