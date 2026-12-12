@@ -1,11 +1,12 @@
 // Teams & machines: every person and every machine by name, with the hours they're available.
-// The calendar (next step) books work onto these rows.
+// The production calendar books work onto these rows, from each one's start time, skipping dated days off.
 
 import { Hono } from 'hono';
 import { Shell } from '../../shared/layout';
 import { audit } from '../../shared/auth';
 import type { AppEnv } from '../../shared/types';
-import { DAYS, Flash, KOSHER, KosherPill, isKosher, kosherLabel, MACHINE_TYPES, editorsOnlyForPosts, fmtNum, loadResources, numField, withMsg, type Resource } from './common';
+import { DAYS, Flash, KOSHER, KosherPill, isKosher, kosherLabel, MACHINE_TYPES, editorsOnlyForPosts, fmtNum, hhmm, loadDaysOff, loadResources, numField, startMins, withMsg, type Resource } from './common';
+import { londonDay } from './katana';
 
 export const resourceRoutes = new Hono<AppEnv>();
 resourceRoutes.use('*', editorsOnlyForPosts);
@@ -49,7 +50,10 @@ function ResourceRow(props: { r: Resource; canEdit: boolean; editing: boolean })
             </>
           )}
         </td>
-        <td>{fmtNum(r.hours_per_day)} h</td>
+        <td>
+          {r.start_time !== undefined ? `${hhmm(startMins(r.start_time))} – ${hhmm(startMins(r.start_time) + r.hours_per_day * 60)} · ` : ''}
+          {fmtNum(r.hours_per_day)} h
+        </td>
         <td>{daysText(r.days)}</td>
         <td>
           {!r.active ? (
@@ -99,6 +103,12 @@ function ResourceRow(props: { r: Resource; canEdit: boolean; editing: boolean })
               </select>
             </label>
           )}
+          {r.start_time !== undefined && (
+            <label>
+              Starts at
+              <input type="time" name="start_time" value={hhmm(startMins(r.start_time))} step={300} style="width:110px" />
+            </label>
+          )}
           <label>
             Hours a day
             <input name="hours_per_day" value={String(r.hours_per_day)} inputmode="decimal" style="width:90px" />
@@ -136,6 +146,11 @@ resourceRoutes.get('/', async (c) => {
   const editId = Number(c.req.query('edit') ?? 0);
   const people = all.filter((r) => r.kind === 'person');
   const machines = all.filter((r) => r.kind === 'machine');
+  const hasStart = all.length === 0 || all[0].start_time !== undefined;
+  const today = londonDay(new Date());
+  const daysOff = await loadDaysOff(c.env.DB, today, '9999-12-31');
+  const nameOf = new Map(all.map((r) => [r.id, r.name]));
+  const fmtD = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
   const table = (rows: Resource[], empty: string) =>
     rows.length ? (
       <table>
@@ -143,7 +158,7 @@ resourceRoutes.get('/', async (c) => {
           <tr>
             <th>Name</th>
             <th>Type</th>
-            <th>Hours a day</th>
+            <th>Hours</th>
             <th>Days</th>
             <th>Status</th>
             <th></th>
@@ -181,6 +196,83 @@ resourceRoutes.get('/', async (c) => {
         </div>
         {table(machines, 'No machines added yet.')}
       </section>
+      <section class="card" style="overflow:hidden">
+        <div class="card-h">
+          <h2>Days off</h2>
+          <span class="muted" style="font-size:12.5px">Holidays, sick days, a machine being serviced. The calendar books nothing on them.</span>
+        </div>
+        {daysOff === null ? (
+          <p class="card-b muted">Apply database update 0011 (Settings → Database) to add days off.</p>
+        ) : (
+          <>
+            {daysOff.length ? (
+              <table>
+                <thead>
+                  <tr>
+                    <th>Who or what</th>
+                    <th>From</th>
+                    <th>To</th>
+                    <th>Note</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {daysOff.map((d) => (
+                    <tr>
+                      <td>
+                        <b>{nameOf.get(d.resource_id) ?? '?'}</b>
+                      </td>
+                      <td>{fmtD(d.from_date)}</td>
+                      <td>{d.to_date === d.from_date ? '–' : fmtD(d.to_date)}</td>
+                      <td>{d.note ?? ''}</td>
+                      <td style="text-align:right">
+                        {canEdit && (
+                          <form method="post" action={`${PATH}/days-off/${d.id}/delete`} onsubmit="return confirm('Remove this day off?')">
+                            <button class="btn ghost small" type="submit">
+                              Remove
+                            </button>
+                          </form>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p class="card-b muted">No days off coming up.</p>
+            )}
+            {canEdit && (
+              <form class="card-b row" method="post" action={`${PATH}/days-off`} style="border-top:1px solid var(--line)">
+                <label>
+                  Who or what
+                  <select name="resource_id" required>
+                    {all
+                      .filter((r) => r.active)
+                      .map((r) => (
+                        <option value={String(r.id)}>{r.name}</option>
+                      ))}
+                  </select>
+                </label>
+                <label>
+                  From
+                  <input type="date" name="from_date" required value={today} />
+                </label>
+                <label>
+                  To (leave empty for one day)
+                  <input type="date" name="to_date" />
+                </label>
+                <label>
+                  Note
+                  <input name="note" maxlength={80} placeholder="e.g. Holiday" />
+                </label>
+                <button class="btn" type="submit">
+                  Add day off
+                </button>
+              </form>
+            )}
+          </>
+        )}
+      </section>
       {canEdit && (
         <section class="card">
           <div class="card-h">
@@ -209,6 +301,12 @@ resourceRoutes.get('/', async (c) => {
                 ))}
               </select>
             </label>
+            {hasStart && (
+              <label>
+                Starts at
+                <input type="time" name="start_time" value="07:00" step={300} style="width:110px" />
+              </label>
+            )}
             <label>
               Hours a day
               <input name="hours_per_day" value="9" inputmode="decimal" style="width:90px" />
@@ -251,11 +349,14 @@ resourceRoutes.post('/', async (c) => {
   )
     .bind(name, isMachine ? 'machine' : 'person', machineType, isMachine ? kosher : null, hours, days)
     .run();
-  await audit(c.env.DB, c.get('user')!.id, 'prod_resource', res.meta.last_row_id, 'create', { name, machineType, kosher: isMachine ? kosher : null, hours, days });
+  const start = String(f.start_time ?? '').trim();
+  if (/^\d{2}:\d{2}$/.test(start))
+    await c.env.DB.prepare('UPDATE prod_resources SET start_time = ? WHERE id = ?').bind(start, res.meta.last_row_id).run().catch(() => undefined);
+  await audit(c.env.DB, c.get('user')!.id, 'prod_resource', res.meta.last_row_id, 'create', { name, machineType, kosher: isMachine ? kosher : null, hours, days, start_time: start || null });
   return c.redirect(withMsg(PATH, `Added ${name}.`));
 });
 
-resourceRoutes.post('/:id', async (c) => {
+resourceRoutes.post('/:id{[0-9]+}', async (c) => {
   const id = Number(c.req.param('id'));
   const before = await c.env.DB.prepare('SELECT * FROM prod_resources WHERE id = ?').bind(id).first<Resource>();
   if (!before) return c.redirect(withMsg(PATH, 'That row no longer exists.', false));
@@ -272,8 +373,11 @@ resourceRoutes.post('/:id', async (c) => {
   if (kosher !== null && !isKosher(kosher)) return c.redirect(withMsg(back, 'Say whether the machine is Pareve or Meaty.', false));
   if (await c.env.DB.prepare('SELECT 1 FROM prod_resources WHERE name = ? AND id != ?').bind(name, id).first())
     return c.redirect(withMsg(back, `There's already one called ${name}.`, false));
+  const startRaw = String(f.start_time ?? '').trim();
+  if (before.start_time !== undefined && startRaw && !/^\d{2}:\d{2}$/.test(startRaw)) return c.redirect(withMsg(back, 'Start time looks like 07:30.', false));
   const after = {
     name,
+    ...(before.start_time !== undefined ? { start_time: startRaw || before.start_time } : {}),
     machine_type: machineType,
     kosher,
     hours_per_day: hours,
@@ -286,7 +390,35 @@ resourceRoutes.post('/:id', async (c) => {
   )
     .bind(after.name, after.machine_type, after.kosher, after.hours_per_day, after.days, after.auto_book, after.active, id)
     .run();
+  if ('start_time' in after) await c.env.DB.prepare('UPDATE prod_resources SET start_time = ? WHERE id = ?').bind(after.start_time, id).run();
   const { id: _id, kind: _k, created_at: _c, ...was } = before as Resource & { created_at: string };
   await audit(c.env.DB, c.get('user')!.id, 'prod_resource', id, 'update', { before: was, after });
   return c.redirect(withMsg(PATH, `Saved ${name}.`));
+});
+
+resourceRoutes.post('/days-off', async (c) => {
+  const f = await c.req.parseBody();
+  const rid = Number(f.resource_id);
+  const from = String(f.from_date ?? '');
+  const to = String(f.to_date ?? '') || from;
+  const note = String(f.note ?? '').trim().slice(0, 80) || null;
+  const iso = /^\d{4}-\d{2}-\d{2}$/;
+  if (!iso.test(from) || !iso.test(to)) return c.redirect(withMsg(PATH, 'Pick the dates.', false));
+  if (to < from) return c.redirect(withMsg(PATH, '“To” is before “From”.', false));
+  const r = await c.env.DB.prepare('SELECT name FROM prod_resources WHERE id = ?').bind(rid).first<{ name: string }>();
+  if (!r) return c.redirect(withMsg(PATH, 'Pick who or what.', false));
+  const res = await c.env.DB.prepare('INSERT INTO resource_days_off (resource_id, from_date, to_date, note, created_by) VALUES (?, ?, ?, ?, ?)')
+    .bind(rid, from, to, note, c.get('user')!.id)
+    .run();
+  await audit(c.env.DB, c.get('user')!.id, 'resource_day_off', res.meta.last_row_id, 'create', { resource: r.name, from, to, note });
+  return c.redirect(withMsg(PATH, `Added a day off for ${r.name}.`));
+});
+
+resourceRoutes.post('/days-off/:id/delete', async (c) => {
+  const id = Number(c.req.param('id'));
+  const before = await c.env.DB.prepare('SELECT * FROM resource_days_off WHERE id = ?').bind(id).first();
+  if (!before) return c.redirect(withMsg(PATH, 'That day off was already removed.', false));
+  await c.env.DB.prepare('DELETE FROM resource_days_off WHERE id = ?').bind(id).run();
+  await audit(c.env.DB, c.get('user')!.id, 'resource_day_off', id, 'delete', before);
+  return c.redirect(withMsg(PATH, 'Day off removed.'));
 });

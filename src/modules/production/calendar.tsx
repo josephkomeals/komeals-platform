@@ -9,7 +9,7 @@ import { Hono } from 'hono';
 import { Shell } from '../../shared/layout';
 import { audit } from '../../shared/auth';
 import type { AppEnv } from '../../shared/types';
-import { loadResources } from './common';
+import { loadDaysOff, loadResources, startMins } from './common';
 import { addDays, allPages, cachedKatana, londonDay } from './katana';
 import clientJs from './calendar.client.js';
 
@@ -272,11 +272,18 @@ calendarRoutes.get('/', async (c) => {
     movesReady = false;
   }
 
+  // Dated days off in this week, per person / machine (day index 0 = Monday).
+  const offs = (await loadDaysOff(db, days[0], days[6])) ?? [];
+  const offDays = (rid: number) =>
+    offs
+      .filter((o) => o.resource_id === rid)
+      .flatMap((o) => days.map((d, i) => (d >= o.from_date && d <= o.to_date ? [i, o.note ?? 'Day off'] : null)).filter((x) => x !== null));
+
   const payload = {
     week,
     days: days.map((d) => ({ date: d, short: fmtDay(d, { weekday: 'short' }), label: fmtDay(d, { weekday: 'short', day: 'numeric' }) })),
     todayIdx: daysBetween(week, today),
-    resources: resources.map((r) => ({ name: r.name, kind: r.kind, type: r.machine_type, kosher: r.kosher, hours: Number(r.hours_per_day) || 0, days: r.days, auto: !!r.auto_book })),
+    resources: resources.map((r) => ({ name: r.name, kind: r.kind, type: r.machine_type, kosher: r.kosher, hours: Number(r.hours_per_day) || 0, start: startMins(r.start_time), days: r.days, auto: !!r.auto_book, off: offDays(r.id) })),
     dishes,
     nodes,
     moves,
