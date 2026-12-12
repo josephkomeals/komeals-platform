@@ -212,6 +212,9 @@ export function Shell(props: { title: string; path: string; user: User; env: str
           <input name="q" placeholder="Search in Items" aria-label="Search in items" />
         </form>
         <div class="grow" />
+        <a href="/op" style="color:#d6d9e6">
+          Kitchen app
+        </a>
         {props.env !== 'live' && <span class="env">Test database</span>}
         <span class="who">{props.user.name}</span>
         <div class="avatar" aria-hidden="true">

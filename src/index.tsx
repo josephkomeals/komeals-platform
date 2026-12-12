@@ -10,6 +10,7 @@ import { settingsRoutes } from './shared/settings';
 import { missingMigrations } from './shared/migrations';
 import { itemRoutes } from './modules/production/items';
 import { productionRoutes } from './modules/production/routes';
+import { operatorRoutes } from './operator/routes';
 import type { AppEnv } from './shared/types';
 
 const app = new Hono<AppEnv>();
@@ -34,6 +35,10 @@ app.route('/', loginRoutes);
 app.route('/', googleRoutes);
 
 app.use('*', requireLogin);
+
+// Kitchen staff (operators) get the separate operator app, not the office pages.
+app.use('/', async (c, next) => (c.get('user')?.role === 'operator' && c.req.method === 'GET' ? c.redirect('/op') : next()));
+app.route('/op', operatorRoutes);
 
 app.get('/', (c) =>
   c.html(

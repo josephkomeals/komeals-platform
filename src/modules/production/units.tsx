@@ -37,7 +37,7 @@ const stdFactor = (unit: string, base: string) => {
   return STD[d][norm(unit)] / STD[d][norm(base)];
 };
 
-type Unit = {
+export type Unit = {
   id?: number;
   name: string;
   source: 'katana' | 'standard' | 'custom';
@@ -51,7 +51,7 @@ type Unit = {
 const baseOf = (it: Item) => it.uom || 'pcs';
 
 /** Units for an item: Katana's own two first (always present, values from Katana), then the saved ones. */
-async function loadUnits(db: D1Database, it: Item): Promise<Unit[]> {
+export async function loadUnits(db: D1Database, it: Item): Promise<Unit[]> {
   const saved = (await db.prepare('SELECT * FROM item_units WHERE item_id = ? ORDER BY rank').bind(it.id).all<Unit>()).results;
   const base = baseOf(it);
   const find = (n: string) => saved.find((u) => u.name.toLowerCase() === n.toLowerCase());
