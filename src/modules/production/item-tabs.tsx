@@ -70,6 +70,7 @@ export async function ItemListPane(props: { db: D1Database; current: Item; q: st
         ))}
         {!rows.length && <p class="card-b muted">No items match.</p>}
       </div>
+      <script dangerouslySetInnerHTML={{ __html: "document.querySelector('.ilist-b a.on')?.scrollIntoView({block:'center'})" }} />
     </aside>
   );
 }
