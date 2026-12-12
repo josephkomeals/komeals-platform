@@ -23,6 +23,7 @@ export type Resource = {
   days: string;
   auto_book: number;
   active: number;
+  start_time?: string; // HH:MM; missing until database update 0011
 };
 
 /** A number from a form field, 0 or more; NaN if it isn't one. Empty counts as `empty`. */
@@ -59,4 +60,26 @@ export async function loadResources(db: D1Database, activeOnly = true) {
       .prepare(`SELECT * FROM prod_resources ${activeOnly ? 'WHERE active = 1' : ''} ORDER BY kind DESC, machine_type, name`)
       .all<Resource>()
   ).results;
+}
+
+/** Start time as minutes after midnight ("07:30" → 450). */
+export const startMins = (t: string | null | undefined) => {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(t ?? '');
+  return m ? Math.min(23, Number(m[1])) * 60 + Math.min(59, Number(m[2])) : 7 * 60;
+};
+export const hhmm = (mins: number) => `${String(Math.floor(mins / 60) % 24).padStart(2, '0')}:${String(Math.round(mins % 60)).padStart(2, '0')}`;
+
+export type DayOff = { id: number; resource_id: number; from_date: string; to_date: string; note: string | null };
+/** Dated days off that overlap from..to. Empty until database update 0011 is applied. */
+export async function loadDaysOff(db: D1Database, from: string, to: string): Promise<DayOff[] | null> {
+  try {
+    return (
+      await db
+        .prepare('SELECT id, resource_id, from_date, to_date, note FROM resource_days_off WHERE to_date >= ? AND from_date <= ? ORDER BY from_date, id')
+        .bind(from, to)
+        .all<DayOff>()
+    ).results;
+  } catch {
+    return null;
+  }
 }

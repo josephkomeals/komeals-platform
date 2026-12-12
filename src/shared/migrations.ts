@@ -12,6 +12,7 @@ import m0007 from '../../migrations/0007_item_nutrition.sql';
 import m0008 from '../../migrations/0008_katana_cache.sql';
 import m0009 from '../../migrations/0009_item_unit_mode.sql';
 import m0010 from '../../migrations/0010_plan_moves.sql';
+import m0011 from '../../migrations/0011_start_times_and_days_off.sql';
 import m0020 from '../../migrations/0020_op_step_times.sql';
 
 export const MIGRATIONS: { name: string; sql: string }[] = [
@@ -25,6 +26,7 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   { name: '0008_katana_cache.sql', sql: m0008 },
   { name: '0009_item_unit_mode.sql', sql: m0009 },
   { name: '0010_plan_moves.sql', sql: m0010 },
+  { name: '0011_start_times_and_days_off.sql', sql: m0011 },
   { name: '0020_op_step_times.sql', sql: m0020 },
 ];
 

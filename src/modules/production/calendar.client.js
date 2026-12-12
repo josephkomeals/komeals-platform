@@ -1,10 +1,13 @@
 // Production calendar, browser side. Bundled as text and inlined by calendar.tsx.
 // Ported from design/production-planner/prototype.html (viewCalendar / schedule), fed with real data.
-// Time scale: minutes from Monday 07:00, one working day = 540 minutes (07:00–16:00).
+// Time scale: minutes from Monday at the earliest start time; one day = earliest start to latest finish of anyone.
 (function () {
   const D = JSON.parse(document.getElementById('cal-data').textContent);
   const app = document.getElementById('cal-app');
-  const DAYLEN = 540, START = 7, NDAYS = 7, MAXPART = 240; // a hands-on job longer than 4 h is split into parts
+  const NDAYS = 7, MAXPART = 240; // a hands-on job longer than 4 h is split into parts
+  const START = D.resources.length ? Math.floor(Math.min(...D.resources.map((r) => r.start)) / 60) : 7;
+  const END = D.resources.length ? Math.max(START + 1, Math.ceil(Math.max(...D.resources.map((r) => r.start + r.hours * 60)) / 60)) : 16;
+  const DAYLEN = (END - START) * 60;
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const num = (x, dp = 1) => (isFinite(x) ? Number(x).toLocaleString('en-GB', { maximumFractionDigits: dp }) : '–');
   const hm = (m) => { m = Math.round(m); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : ''); };
@@ -35,10 +38,13 @@
       busyOf[r].push([start, start + dur]); busyOf[r].sort((x, y) => x[0] - y[0]);
       const b = { row: r, start, end: start + dur, ...info }; blocks.push(b); if (b.key) byKey[b.key] = b; return b;
     };
-    // Shift hours: each person / machine works from 07:00 for their hours on their working days.
+    // Shift hours: each person / machine works from their start time for their hours, on their working days, except dated days off.
     for (const x of D.resources) for (let d = 0; d < NDAYS; d++) {
-      const from = x.days.includes(String(d + 1)) ? Math.min(DAYLEN, x.hours * 60) : 0;
-      if (from < DAYLEN) book(x.name, d * DAYLEN + from, DAYLEN - from, { off: true, label: from ? 'Finishes early' : 'Day off' });
+      const dayOff = (x.off || []).find((o) => o[0] === d);
+      if (!x.days.includes(String(d + 1)) || dayOff) { book(x.name, d * DAYLEN, DAYLEN, { off: true, label: dayOff ? dayOff[1] : 'Day off' }); continue; }
+      const a = Math.max(0, Math.min(DAYLEN, x.start - START * 60)), b = Math.max(a, Math.min(DAYLEN, a + x.hours * 60));
+      if (a > 0) book(x.name, d * DAYLEN, a, { off: true, label: 'Starts later' });
+      if (b < DAYLEN) book(x.name, d * DAYLEN + b, DAYLEN - b, { off: true, label: 'Finished' });
     }
     // Nothing is planned in the past on the current week.
     if (D.todayIdx > 0 && D.todayIdx < NDAYS) for (const x of D.resources) book(x.name, 0, D.todayIdx * DAYLEN, { off: true, past: true, label: 'Past' });
@@ -112,7 +118,7 @@
     const col = (t) => { const d = Math.floor(t / DAYLEN + 1e-9); const i = shown.indexOf(d); return i < 0 ? null : i * dayW + ((t - d * DAYLEN) / DAYLEN) * dayW; };
     const typeOrder = (t) => { const i = ['iVario', 'iCombi', 'Blast chiller'].indexOf(t); return i < 0 ? 9 : i; };
     const rows = [
-      { h: 'People, 7am onwards' }, ...people.map((p) => ({ r: p.name, kind: 'staff', auto: p.auto })),
+      { h: 'People' }, ...people.map((p) => ({ r: p.name, kind: 'staff', auto: p.auto })),
       { h: 'Machines' }, ...[...machines].sort((a, b) => typeOrder(a.type) - typeOrder(b.type) || a.name.localeCompare(b.name)).map((m) => ({ r: m.name, kind: 'm:' + m.type })),
     ];
     const busy = (r) => blocks.filter((b) => b.row === r && !b.off).reduce((t, b) => t + b.end - b.start, 0);
@@ -129,7 +135,7 @@
     <div class="pc">
       <div class="tiles">
         <div class="card tile"><div class="k">Dishes due ${esc(D.days[0].label)} – ${esc(D.days[6].label)} and next Monday</div><div class="v">${dishes.length}</div><div class="d">${dishes.reduce((t, d) => t + d.nodes.length - 1, 0)} sub-recipe orders from Katana</div></div>
-        <div class="card tile"><div class="k">Deliveries</div><div class="v"><span class="pill ${late.length ? 'red' : 'green'}" style="font-size:16px">${late.length ? late.length + ' late' : 'All on time'}</span></div><div class="d">${late.length ? late.map((r) => esc(r.d.name)).join(', ') : 'Everything ready by 4pm the day before'}</div></div>
+        <div class="card tile"><div class="k">Deliveries</div><div class="v"><span class="pill ${late.length ? 'red' : 'green'}" style="font-size:16px">${late.length ? late.length + ' late' : 'All on time'}</span></div><div class="d">${late.length ? late.map((r) => esc(r.d.name)).join(', ') : 'Everything ready by the end of the day before'}</div></div>
         <div class="card tile"><div class="k">Busiest person</div><div class="v">${staffBusy ? esc(staffBusy[0]) + ' <span style="font-size:14px;color:var(--muted)">' + hm(staffBusy[1]) + '</span>' : '–'}</div><div class="d">booked this week</div></div>
       </div>
       <div class="calbar">
@@ -158,7 +164,7 @@
           ${sb ? `<div class="calinfo" style="--c:${sb.d.colour}"><b>${esc(sb.d.name)}</b> · ${esc(sb.n.name)} (${esc(sb.n.order_no)}) · ${esc(sb.label)}${sb.batch ? ' ' + sb.batch : ''} · ${num(sb.qty, 2)} ${esc(sb.n.uom)}${sb.fill != null && sb.fill < 0.999 ? ` <span class="warn">${pct(sb.fill)} full</span>` : ''} · ${esc(sb.row)} · ${clock(sb.start)} to ${clock(sb.end)}${sb.moved ? ' · moved by hand' : ''} <button class="link" id="closeSel">Close</button></div>`
             : `<div class="calinfo muted">Tap a block to see its order of work. Tap a dish above to pick it out.${D.canEdit ? ' Drag a block to another time, person or machine.' : ''}</div>`}
           <div class="calscroll"><div class="calgrid" style="width:${W + 150}px">
-            <div class="calhead"><div class="lab0">Week of ${esc(D.days[0].label)}</div>${shown.map((i) => { const due = dishes.filter((d) => d.dueIdx === i); return `<div class="dayh ${due.length ? 'due' : ''} ${i === D.todayIdx ? 'today' : ''}" style="width:${dayW}px"><b>${esc(D.days[i].label)}${due.length ? ' · ' + due.length + ' due' : ''}</b><div class="ticks">${(zoom > 1 ? [7, 8, 9, 10, 11, 12, 13, 14, 15] : [7, 9, 11, 13, 15]).map((h) => `<span style="left:${((h - START) / 9) * 100}%">${h > 12 ? h - 12 : h}</span>`).join('')}</div></div>`; }).join('')}</div>
+            <div class="calhead"><div class="lab0">Week of ${esc(D.days[0].label)}</div>${shown.map((i) => { const due = dishes.filter((d) => d.dueIdx === i); return `<div class="dayh ${due.length ? 'due' : ''} ${i === D.todayIdx ? 'today' : ''}" style="width:${dayW}px"><b>${esc(D.days[i].label)}${due.length ? ' · ' + due.length + ' due' : ''}</b><div class="ticks">${Array.from({ length: END - START }, (_, k) => START + k).filter((h) => zoom > 1 || (h - START) % 2 === 0).map((h) => `<span style="left:${((h - START) / (END - START)) * 100}%">${h > 12 ? h - 12 : h}</span>`).join('')}</div></div>`; }).join('')}</div>
             ${rows.map((r) => r.h ? `<div class="calsec">${r.h}</div>` : `<div class="calrow" data-row="${esc(r.r)}" data-kind="${esc(r.kind)}"><div class="lab0"><b>${esc(r.r)}</b><span class="small">${r.kind === 'staff' && !r.auto && !busy(r.r) ? 'not auto-booked' : busy(r.r) ? hm(busy(r.r)) + ' booked' : 'free'}</span></div>
               <div class="lane" style="width:${W}px;--dw:${dayW}px">${blocks.map((b) => {
                 if (b.row !== r.r) return '';
@@ -172,7 +178,7 @@
           </div></div>
         </section>
       </div>
-      <p class="note">Rules: work runs from 7:00 for each person’s and machine’s hours (Teams &amp; machines). Dishes due soonest are planned first, and everything aims to be ready by 4pm the day before delivery. A step can’t start before the step it depends on has finished, so a block dragged too early snaps to the first time it can start. This plan is a sandbox: it doesn’t change Katana.</p>
+      <p class="note">Rules: each person and machine works from their start time for their hours, and nothing is booked on their days off (Teams &amp; machines). Dishes due soonest are planned first, and everything aims to be ready by the end of the day before delivery. A step can’t start before the step it depends on has finished, so a block dragged too early snaps to the first time it can start. This plan is a sandbox: it doesn’t change Katana.</p>
     </div>`;
 
     const sc = app.querySelector('.calscroll'); if (sc && oldSc) sc.scrollLeft = frac * sc.scrollWidth - sc.clientWidth / 2;
