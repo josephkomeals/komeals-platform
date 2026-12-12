@@ -1,0 +1,313 @@
+// Production calendar, browser side. Bundled as text and inlined by calendar.tsx.
+// Ported from design/production-planner/prototype.html (viewCalendar / schedule), fed with real data.
+// Time scale: minutes from Monday 07:00, one working day = 540 minutes (07:00–16:00).
+(function () {
+  const D = JSON.parse(document.getElementById('cal-data').textContent);
+  const app = document.getElementById('cal-app');
+  const DAYLEN = 540, START = 7, NDAYS = 7, MAXPART = 240; // a hands-on job longer than 4 h is split into parts
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const num = (x, dp = 1) => (isFinite(x) ? Number(x).toLocaleString('en-GB', { maximumFractionDigits: dp }) : '–');
+  const hm = (m) => { m = Math.round(m); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : ''); };
+  const pct = (x) => Math.round(x * 100) + '%';
+  const clock = (t) => {
+    const d = Math.floor(t / DAYLEN + 1e-9), m = Math.round(t - d * DAYLEN) + START * 60;
+    const day = D.days[d] ? D.days[d].short : 'After ' + D.days[NDAYS - 1].short;
+    return `${day} ${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+  };
+  const short = (no) => String(no).replace(/^MO-/, '').split(' ')[0];
+  const nodes = D.nodes, dishes = D.dishes;
+  const dishOf = {};
+  for (const d of dishes) for (const id of d.nodes) dishOf[id] = d;
+  const people = D.resources.filter((r) => r.kind === 'person');
+  const machines = D.resources.filter((r) => r.kind === 'machine');
+  const TYPES = [...new Set(machines.map((m) => m.type))];
+  const isChill = (type) => /chill/i.test(type || '');
+  const moves = D.moves || {};
+  // Days shown: Monday to Friday, plus Saturday / Sunday when anyone works them.
+  const shown = D.days.map((d, i) => i).filter((i) => i < 5 || D.resources.some((r) => r.days.includes(String(i + 1))));
+
+  function schedule() {
+    const busyOf = {};
+    for (const r of D.resources) busyOf[r.name] = [];
+    const blocks = [], byKey = {}, result = [], warnings = [];
+    const slot = (r, ready, dur) => { let t = ready; for (const [a, b] of busyOf[r]) { if (t + dur <= a + 1e-6) break; if (b > t) t = b; } return t; };
+    const book = (r, start, dur, info) => {
+      busyOf[r].push([start, start + dur]); busyOf[r].sort((x, y) => x[0] - y[0]);
+      const b = { row: r, start, end: start + dur, ...info }; blocks.push(b); if (b.key) byKey[b.key] = b; return b;
+    };
+    // Shift hours: each person / machine works from 07:00 for their hours on their working days.
+    for (const x of D.resources) for (let d = 0; d < NDAYS; d++) {
+      const from = x.days.includes(String(d + 1)) ? Math.min(DAYLEN, x.hours * 60) : 0;
+      if (from < DAYLEN) book(x.name, d * DAYLEN + from, DAYLEN - from, { off: true, label: from ? 'Finishes early' : 'Day off' });
+    }
+    // Nothing is planned in the past on the current week.
+    if (D.todayIdx > 0 && D.todayIdx < NDAYS) for (const x of D.resources) book(x.name, 0, D.todayIdx * DAYLEN, { off: true, past: true, label: 'Past' });
+    const autoStaff = people.filter((p) => p.auto).map((p) => p.name);
+    const load = (r) => busyOf[r].reduce((x, [a, b]) => x + b - a, 0);
+    const best = (pool, ready, dur) => pool.reduce((a, r) => { const t = slot(r, ready, dur); return t < a.t - 1e-6 || (Math.abs(t - a.t) < 1e-6 && load(r) < load(a.r)) ? { r, t } : a; }, { r: null, t: Infinity });
+    const place = (pool, dur, info, prev) => {
+      const ready = Math.max(0, ...prev.map((p) => p.end)); const mv = moves[info.key]; let r, t;
+      if (mv && pool.includes(mv.row)) { r = mv.row; t = slot(r, Math.max(ready, mv.start), dur); info.moved = true; info.snapped = t > mv.start + 1; }
+      else ({ r, t } = best(pool, ready, dur));
+      return book(r, t, dur, { ...info, prev: prev.map((p) => p.key) });
+    };
+    const machinePool = (n, st) => {
+      if (st.unit && busyOf[st.unit]) return [st.unit];
+      return machines.filter((m) => m.type === st.type && (!n.kosher || !m.kosher || m.kosher === n.kosher)).map((m) => m.name);
+    };
+    const finished = {}; // node id → its last block(s)
+    for (const d of [...dishes].sort((a, b) => a.dueIdx - b.dueIdx || a.id - b.id)) {
+      let finish = 0;
+      for (const id of d.nodes) {
+        const n = nodes[id], isRoot = id === d.id;
+        // starts once every sub-recipe it uses is done
+        let last = n.kids.flatMap((k) => finished[k] || []);
+        n.tasks.forEach((x, ti) => {
+          if (!(x.mins > 0)) return;
+          const pool = x.who && busyOf[x.who] ? [x.who] : autoStaff;
+          if (!pool.length) { warnings.push(`No one is booked on the calendar for ${x.name} (${n.name}).`); return; }
+          const parts = Math.max(1, Math.ceil(x.mins / MAXPART - 1e-9));
+          for (let p = 0; p < parts; p++)
+            last = [place(pool, x.mins / parts, { key: `${id}|t${ti}|${p}`, d, n, label: x.name, kind: isRoot ? 'final' : 'prep', qty: n.qty, batch: parts > 1 ? `${p + 1}/${parts}` : '' }, last)];
+        });
+        let prev = last.map((b) => ({ b, cum: n.qty }));
+        n.steps.forEach((st, si) => {
+          const pool = machinePool(n, st);
+          if (!pool.length) { warnings.push(`No ${st.type}${n.kosher ? ' (' + n.kosher + ')' : ''} in Teams & machines for ${n.name}.`); return; }
+          const cyc = n.qty > 0 ? Math.ceil(n.qty / st.cap - 1e-9) : 0, out = [], lab = isChill(st.type) ? 'Chill' : 'Cook';
+          for (let c = 0; c < cyc; c++) {
+            const need = Math.min((c + 1) * st.cap, n.qty), qty = Math.min(st.cap, n.qty - c * st.cap);
+            const dep = prev.length ? [(prev.find((o) => o.cum >= need - 1e-6) || prev[prev.length - 1]).b] : [];
+            out.push({ b: place(pool, st.min, { key: `${id}|s${si}|${c}`, d, n, label: lab, kind: 'cook', qty, batch: `${c + 1}/${cyc}`, fill: qty / st.cap, mach: st.type }, dep), cum: need });
+          }
+          if (out.length) prev = out;
+        });
+        const ends = prev.map((o) => o.b);
+        finished[id] = ends.length ? [ends.reduce((a, b) => (b.end > a.end ? b : a))] : last;
+        if (isRoot) finish = Math.max(0, ...(finished[id] || []).map((b) => b.end), ...blocks.filter((b) => b.d === d).map((b) => b.end));
+      }
+      const hasWork = blocks.some((b) => b.d === d);
+      result.push({ d, finish, hasWork, late: hasWork && finish > d.dueIdx * DAYLEN + 1e-6 });
+    }
+    return { blocks, byKey, result, warnings };
+  }
+
+  // ---- view state
+  let zoom = 2, sel = null, focusDish = null, lines = true, toast = '';
+  const ZOOMS = [1, 2, 4];
+
+  function stepSummary(n) {
+    const t = n.tasks.filter((x) => x.mins > 0).map((x) => `${esc(x.name)} ${hm(x.mins)}${x.who ? ' (' + esc(x.who) + ')' : ''}`);
+    const s = n.steps.map((st) => {
+      const c = n.qty > 0 ? Math.ceil(n.qty / st.cap - 1e-9) : 0, lastFill = c ? (n.qty - (c - 1) * st.cap) / st.cap : 0;
+      return `${esc(st.unit || st.type)} ${c}× ${st.min} min${c && lastFill < 0.6 ? ` <span class="warn">last ${pct(lastFill)} full</span>` : ''}`;
+    });
+    return [...t, ...s].join(' → ');
+  }
+
+  function render() {
+    const oldSc = app.querySelector('.calscroll'), frac = oldSc ? (oldSc.scrollLeft + oldSc.clientWidth / 2) / oldSc.scrollWidth : 0;
+    const { blocks, byKey, result, warnings } = schedule();
+    const dayW = 200 * zoom, W = dayW * shown.length;
+    const col = (t) => { const d = Math.floor(t / DAYLEN + 1e-9); const i = shown.indexOf(d); return i < 0 ? null : i * dayW + ((t - d * DAYLEN) / DAYLEN) * dayW; };
+    const typeOrder = (t) => { const i = ['iVario', 'iCombi', 'Blast chiller'].indexOf(t); return i < 0 ? 9 : i; };
+    const rows = [
+      { h: 'People, 7am onwards' }, ...people.map((p) => ({ r: p.name, kind: 'staff', auto: p.auto })),
+      { h: 'Machines' }, ...[...machines].sort((a, b) => typeOrder(a.type) - typeOrder(b.type) || a.name.localeCompare(b.name)).map((m) => ({ r: m.name, kind: 'm:' + m.type })),
+    ];
+    const busy = (r) => blocks.filter((b) => b.row === r && !b.off).reduce((t, b) => t + b.end - b.start, 0);
+    const late = result.filter((r) => r.late);
+    // split a block where it crosses into another day
+    const seg = (b) => { const out = []; let s = b.start; while (s < b.end - 1e-6) { const e = Math.min(b.end, (Math.floor(s / DAYLEN + 1e-9) + 1) * DAYLEN); out.push([s, e]); s = e; } return out; };
+    const sb = sel && byKey[sel];
+    const focus = sb ? sb.d.id : focusDish;
+    const nMoved = Object.keys(moves).length;
+    const staffBusy = people.filter((p) => p.auto).map((p) => [p.name, busy(p.name)]).sort((a, b) => b[1] - a[1])[0];
+    const overflow = blocks.filter((b) => !b.off && b.end > NDAYS * DAYLEN + 1e-6).length;
+
+    app.innerHTML = `
+    <div class="pc">
+      <div class="tiles">
+        <div class="card tile"><div class="k">Dishes due ${esc(D.days[0].label)} – ${esc(D.days[6].label)} and next Monday</div><div class="v">${dishes.length}</div><div class="d">${dishes.reduce((t, d) => t + d.nodes.length - 1, 0)} sub-recipe orders from Katana</div></div>
+        <div class="card tile"><div class="k">Deliveries</div><div class="v"><span class="pill ${late.length ? 'red' : 'green'}" style="font-size:16px">${late.length ? late.length + ' late' : 'All on time'}</span></div><div class="d">${late.length ? late.map((r) => esc(r.d.name)).join(', ') : 'Everything ready by 4pm the day before'}</div></div>
+        <div class="card tile"><div class="k">Busiest person</div><div class="v">${staffBusy ? esc(staffBusy[0]) + ' <span style="font-size:14px;color:var(--muted)">' + hm(staffBusy[1]) + '</span>' : '–'}</div><div class="d">booked this week</div></div>
+      </div>
+      <div class="calbar">
+        <span class="segb">${ZOOMS.map((z) => `<button class="${zoom === z ? 'on' : ''}" data-zoom="${z}">${z === 1 ? 'Small' : z === 2 ? 'Medium' : 'Large'}</button>`).join('')}</span>
+        <button class="btn ghost small ${lines ? 'pressed' : ''}" id="lines">${lines ? 'Order lines on' : 'Order lines off'}</button>
+        ${nMoved && D.canEdit ? `<button class="btn ghost small" id="resetMoves">Undo ${nMoved} hand move${nMoved > 1 ? 's' : ''}</button>` : ''}
+        ${dishes.map((d) => `<button class="chip ${focusDish === d.id ? 'on' : ''}" data-dish="${d.id}" style="--c:${d.colour}"><i></i>${esc(d.name)}</button>`).join('')}
+      </div>
+      ${toast ? `<p class="msg">${esc(toast)}</p>` : ''}
+      ${!D.movesReady && D.canEdit ? '<p class="msg">Hand moves won’t be saved until database update 0010 is applied (Settings → Database).</p>' : ''}
+      ${warnings.length ? `<p class="msg">${[...new Set(warnings)].map(esc).join('<br>')}</p>` : ''}
+      ${overflow ? `<p class="msg">${overflow} block${overflow > 1 ? 's don’t' : ' doesn’t'} fit in this week. They’re listed as late.</p>` : ''}
+      ${!dishes.length ? '<p class="msg">No open make orders are due this week.</p>' : ''}
+      <div class="calwrap">
+        <aside class="card orders">
+          <div class="card-h"><b style="font-weight:500">Orders from Katana</b></div>
+          ${result.map(({ d, finish, late, hasWork }) => `<div class="ord" style="--c:${d.colour}">
+            <div class="ord-h"><b>${esc(d.name)}</b><span class="small">${esc(d.order_no)} · ${num(d.qty, 2)} ${esc(d.uom)} · due ${esc(d.dueLabel)}</span>
+            ${hasWork ? `<span class="pill ${late ? 'red' : 'green'}">${late ? 'Late: ready ' + clock(finish) : 'Ready ' + clock(finish)}</span>` : '<span class="pill">No times yet</span>'}</div>
+            <ol class="seq">${d.nodes.map((id) => { const n = nodes[id]; const sum = stepSummary(n);
+              return `<li class="mo ${id === d.id ? 'fin' : ''}"><span class="no">${esc(short(n.order_no))}</span><div><div>${n.itemId ? `<a href="/items/${n.itemId}?tab=production">${esc(n.name)}</a>` : esc(n.name)}</div><div class="small">${num(n.qty, 2)} ${esc(n.uom)} · ${sum || '<span class="warn">no times yet</span>'}${n.source === 'katana' ? ' · <span title="No Production info on this item yet, so Katana\'s job times are used">Katana times</span>' : ''}</div></div></li>`; }).join('')}</ol>
+          </div>`).join('')}
+          <p class="note">Each sub-recipe is prepped, then cooked and chilled load by load, before the dish it goes into. Loads and times come from each item’s Production tab; items without one use Katana’s job times.</p>
+        </aside>
+        <section class="card cal">
+          ${sb ? `<div class="calinfo" style="--c:${sb.d.colour}"><b>${esc(sb.d.name)}</b> · ${esc(sb.n.name)} (${esc(sb.n.order_no)}) · ${esc(sb.label)}${sb.batch ? ' ' + sb.batch : ''} · ${num(sb.qty, 2)} ${esc(sb.n.uom)}${sb.fill != null && sb.fill < 0.999 ? ` <span class="warn">${pct(sb.fill)} full</span>` : ''} · ${esc(sb.row)} · ${clock(sb.start)} to ${clock(sb.end)}${sb.moved ? ' · moved by hand' : ''} <button class="link" id="closeSel">Close</button></div>`
+            : `<div class="calinfo muted">Tap a block to see its order of work. Tap a dish above to pick it out.${D.canEdit ? ' Drag a block to another time, person or machine.' : ''}</div>`}
+          <div class="calscroll"><div class="calgrid" style="width:${W + 150}px">
+            <div class="calhead"><div class="lab0">Week of ${esc(D.days[0].label)}</div>${shown.map((i) => { const due = dishes.filter((d) => d.dueIdx === i); return `<div class="dayh ${due.length ? 'due' : ''} ${i === D.todayIdx ? 'today' : ''}" style="width:${dayW}px"><b>${esc(D.days[i].label)}${due.length ? ' · ' + due.length + ' due' : ''}</b><div class="ticks">${(zoom > 1 ? [7, 8, 9, 10, 11, 12, 13, 14, 15] : [7, 9, 11, 13, 15]).map((h) => `<span style="left:${((h - START) / 9) * 100}%">${h > 12 ? h - 12 : h}</span>`).join('')}</div></div>`; }).join('')}</div>
+            ${rows.map((r) => r.h ? `<div class="calsec">${r.h}</div>` : `<div class="calrow" data-row="${esc(r.r)}" data-kind="${esc(r.kind)}"><div class="lab0"><b>${esc(r.r)}</b><span class="small">${r.kind === 'staff' && !r.auto && !busy(r.r) ? 'not auto-booked' : busy(r.r) ? hm(busy(r.r)) + ' booked' : 'free'}</span></div>
+              <div class="lane" style="width:${W}px;--dw:${dayW}px">${blocks.map((b) => {
+                if (b.row !== r.r) return '';
+                if (b.off) return seg(b).map(([s, e]) => { const x = col(s); return x === null ? '' : `<div class="offblk" style="left:${x}px;width:${((e - s) / DAYLEN) * dayW}px">${((e - s) / DAYLEN) * dayW > 70 && !b.past ? esc(b.label) : ''}</div>`; }).join('');
+                return seg(b).map(([s, e], si) => { const x = col(s); if (x === null) return ''; const w = Math.max(6, ((e - s) / DAYLEN) * dayW - 2);
+                  const t1 = b.label + (b.batch ? ' ' + b.batch : ''), t2 = b.kind === 'final' ? b.d.name : b.n.name;
+                  return `<div class="blk ${b.kind} ${sel === b.key ? 'sel' : ''} ${focus && focus !== b.d.id ? 'dim' : ''} ${b.moved ? 'moved' : ''}" data-k="${esc(b.key)}" data-seg="${si}" style="left:${x + 1}px;width:${w}px;--c:${b.d.colour}" title="${esc(b.d.name + ' · ' + b.n.name + ' · ' + t1 + ' · ' + clock(b.start) + '–' + clock(b.end))}">
+                    ${w > 120 || (w > 26 && w <= 46) ? `<span class="no">${esc(short(b.n.order_no))}</span>` : ''}${w > 46 ? `<span class="tx"><b>${esc(t1)}</b><span>${esc(t2)}</span></span>` : ''}</div>`; }).join('');
+              }).join('')}</div></div>`).join('')}
+            <svg class="links" id="links" width="${W + 150}" height="10"></svg>
+          </div></div>
+        </section>
+      </div>
+      <p class="note">Rules: work runs from 7:00 for each person’s and machine’s hours (Teams &amp; machines). Dishes due soonest are planned first, and everything aims to be ready by 4pm the day before delivery. A step can’t start before the step it depends on has finished, so a block dragged too early snaps to the first time it can start. This plan is a sandbox: it doesn’t change Katana.</p>
+    </div>`;
+
+    const sc = app.querySelector('.calscroll'); if (sc && oldSc) sc.scrollLeft = frac * sc.scrollWidth - sc.clientWidth / 2;
+    const grid = app.querySelector('.calgrid'), svg = document.getElementById('links');
+    if (!grid) return;
+    // order lines from each step to the next
+    svg.setAttribute('height', grid.scrollHeight);
+    if (lines) {
+      const g = grid.getBoundingClientRect();
+      const pos = (k, end) => { const els = [...grid.querySelectorAll(`.blk[data-k="${CSS.escape(k)}"]`)]; if (!els.length) return null; const r = (end ? els[els.length - 1] : els[0]).getBoundingClientRect(); return { x: (end ? r.right : r.left) - g.left, y: r.top + r.height / 2 - g.top }; };
+      const chain = new Set();
+      if (sb) {
+        const up = (k) => { if (chain.has(k)) return; chain.add(k); (byKey[k]?.prev || []).forEach(up); }; up(sb.key);
+        const kids = {}; blocks.forEach((x) => (x.prev || []).forEach((pk) => (kids[pk] = kids[pk] || []).push(x.key)));
+        const down = (k) => (kids[k] || []).forEach((c) => { if (!chain.has(c)) { chain.add(c); down(c); } }); down(sb.key);
+      }
+      let out = '';
+      for (const b of blocks) {
+        if (b.off || !b.prev || !b.prev.length) continue;
+        if (sb ? !chain.has(b.key) : !focusDish || b.d.id !== focusDish) continue;
+        for (const pk of b.prev) {
+          if (sb && !chain.has(pk)) continue;
+          const a = pos(pk, true), z = pos(b.key, false); if (!a || !z) continue; const mx = Math.max(24, Math.abs(z.x - a.x) / 2);
+          out += `<path d="M${a.x} ${a.y} C${a.x + mx} ${a.y},${z.x - mx} ${z.y},${z.x} ${z.y}" stroke="${b.d.colour}" marker-end="url(#ah)"/>`;
+        }
+      }
+      svg.innerHTML = `<defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke"/></marker></defs>${out}`;
+    } else svg.innerHTML = '';
+
+    // drag and drop (office staff only)
+    let drag = null;
+    grid.onpointerdown = (e) => {
+      const el = e.target.closest('.blk'); if (!el || e.button > 0) return;
+      const b = byKey[el.dataset.k];
+      drag = { b, x0: e.clientX, y0: e.clientY, moved: false, segs: [...grid.querySelectorAll(`.blk[data-k="${CSS.escape(b.key)}"]`)] };
+      el.setPointerCapture(e.pointerId);
+    };
+    grid.onpointermove = (e) => {
+      if (!drag || !D.canEdit) return; const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+      if (!drag.moved && Math.hypot(dx, dy) < 5) return; drag.moved = true;
+      drag.segs.forEach((s) => { s.classList.add('dragging'); s.style.transform = `translate(${dx}px,${dy}px)`; });
+    };
+    grid.onpointerup = async (e) => {
+      if (!drag) return; const { b, moved, segs } = drag; drag = null;
+      if (!moved) { sel = sel === b.key ? null : b.key; toast = ''; render(); return; }
+      segs.forEach((s) => (s.style.visibility = 'hidden')); const under = document.elementFromPoint(e.clientX, e.clientY); segs.forEach((s) => (s.style.visibility = ''));
+      const row = under && under.closest('.calrow'); if (!row) { render(); return; }
+      const lane = row.querySelector('.lane').getBoundingClientRect(), left = segs[0].getBoundingClientRect().left - lane.left;
+      const di = Math.max(0, Math.min(shown.length - 1, Math.floor(left / dayW))), within = Math.max(0, left - di * dayW) / dayW;
+      const t = Math.round((shown[di] * DAYLEN + within * DAYLEN) / 5) * 5;
+      const need = b.kind === 'cook' ? 'm:' + b.mach : 'staff';
+      if (row.dataset.kind !== need) { toast = b.kind === 'cook' ? `${b.label} for ${b.n.name} can only go on a ${b.mach} row.` : 'People’s jobs can only go on a person’s row.'; render(); return; }
+      moves[b.key] = { row: row.dataset.row, start: t }; sel = b.key;
+      const after = schedule().byKey[b.key];
+      toast = after && after.snapped ? `${b.label}${b.batch ? ' ' + b.batch : ''} can’t start before the step before it is done, so it starts at ${clock(after.start)}.` : '';
+      render();
+      if (D.movesReady) {
+        const r = await fetch('/production/calendar/moves', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ week: D.week, key: b.key, row: row.dataset.row, start: t }) }).then((x) => x.json()).catch(() => ({ ok: false, error: 'Couldn’t save the move. Check your connection.' }));
+        if (!r.ok) { toast = r.error; render(); }
+      }
+    };
+  }
+
+  app.onclick = async (e) => {
+    const c = e.target.closest('[data-dish]'), z = e.target.closest('[data-zoom]');
+    if (c) { focusDish = focusDish === +c.dataset.dish ? null : +c.dataset.dish; sel = null; render(); }
+    else if (z) { zoom = +z.dataset.zoom; render(); }
+    else if (e.target.id === 'lines') { lines = !lines; render(); }
+    else if (e.target.id === 'closeSel') { sel = null; render(); }
+    else if (e.target.id === 'resetMoves') {
+      if (!confirm('Put every hand-moved block back where the plan puts it?')) return;
+      for (const k in moves) delete moves[k]; toast = ''; render();
+      if (D.movesReady) await fetch('/production/calendar/moves', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ week: D.week, reset: true }) });
+    }
+  };
+
+  const css = document.createElement('style');
+  css.textContent = `
+.pc{padding:16px 20px 24px;display:flex;flex-direction:column;gap:12px}
+.pc .tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.pc .tile{padding:12px 16px}.pc .tile .k{color:var(--muted);font-size:12.5px}.pc .tile .v{font-size:20px;font-weight:500;margin-top:4px}.pc .tile .d{color:var(--muted);font-size:12.5px;margin-top:4px}
+.calbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.segb{display:inline-flex;border:1px solid var(--field);border-radius:6px;overflow:hidden}
+.segb button{height:28px;padding:0 10px;border:0;background:#fff;color:var(--ink);font:inherit;font-size:12.5px;cursor:pointer}
+.segb button.on{background:var(--blue);color:#fff}
+.btn.pressed{background:var(--blue-soft);color:var(--blue-dark);border-color:var(--blue)}
+.chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:999px;border:1px solid var(--field);background:#fff;color:var(--ink);font:inherit;font-size:12.5px;cursor:pointer}
+.chip i{width:10px;height:10px;border-radius:3px;background:var(--c)}
+.chip.on{border-color:var(--c);box-shadow:inset 0 0 0 1px var(--c);font-weight:600}
+.pc .msg{margin:0}
+.calwrap{display:grid;grid-template-columns:300px minmax(0,1fr);gap:12px;align-items:start}
+.orders{max-height:calc(100vh - 140px);overflow:auto;position:sticky;top:60px}
+.ord{border-top:1px solid var(--line);padding:10px 14px;border-left:4px solid var(--c)}
+.ord-h{display:flex;flex-direction:column;gap:3px;margin-bottom:6px}
+.ord-h b{color:var(--c);font-size:14px;font-weight:600}.ord-h .pill{align-self:flex-start}
+.seq{list-style:none;margin:0;padding:0}
+.seq .mo{display:flex;gap:8px;align-items:flex-start;padding:6px 8px;border:1px solid color-mix(in srgb,var(--c) 45%,var(--line));border-radius:6px;margin-top:5px;background:color-mix(in srgb,var(--c) 6%,#fff);font-size:12.5px}
+.seq .mo.fin{background:color-mix(in srgb,var(--c) 20%,#fff)}
+.seq .mo .no{font-size:11px;font-weight:600;background:#fff;border:1px solid var(--line);border-radius:4px;padding:1px 5px;white-space:nowrap}
+.small{font-size:12px;color:var(--muted)}
+.warn{color:var(--orange);font-weight:600}
+.note{color:var(--muted);font-size:12.5px;padding:10px 14px;margin:0}
+.cal{overflow:hidden}
+.calinfo{padding:9px 14px;border-bottom:1px solid var(--line);font-size:12.5px;border-left:4px solid var(--c,transparent);min-height:38px}
+.calinfo.muted{color:var(--muted)}
+.link{background:none;border:0;padding:0;color:var(--blue);font:inherit;font-size:12.5px;cursor:pointer;text-decoration:underline}
+.calscroll{overflow-x:auto}
+.calgrid{position:relative}
+.calhead,.calrow{display:flex}
+.lab0{flex:0 0 150px;width:150px;padding:6px 12px;position:sticky;left:0;background:#fff;z-index:2;border-right:1px solid var(--line);display:flex;flex-direction:column;justify-content:center}
+.calhead .lab0{color:var(--muted);font-size:12.5px}
+.dayh{border-right:1px solid var(--line);padding:6px 0 0 6px;font-size:12.5px}
+.dayh.due b{color:var(--red)}.dayh.today{background:var(--blue-soft)}
+.ticks{position:relative;height:18px;font-size:11px;color:var(--muted)}
+.ticks span{position:absolute;top:2px}
+.calsec{padding:5px 12px;background:#f3f4f8;font-size:12px;font-weight:600;color:var(--muted);position:sticky;left:0;text-transform:uppercase;letter-spacing:.03em}
+.calrow{border-top:1px solid #eef0f5;height:56px}
+.lane{position:relative;background-image:repeating-linear-gradient(90deg,transparent 0 calc(var(--dw) - 1px),var(--line) calc(var(--dw) - 1px) var(--dw))}
+.blk{position:absolute;top:6px;height:44px;border-radius:5px;border:2px solid var(--c);background:color-mix(in srgb,var(--c) 14%,#fff);color:var(--ink);font-size:12px;display:flex;align-items:center;gap:5px;padding:0 5px;overflow:hidden;white-space:nowrap;cursor:grab;touch-action:none;user-select:none}
+.blk.cook{background:color-mix(in srgb,var(--c) 32%,#fff)}
+.blk.final{background:var(--c);color:#fff}
+.blk .no{flex:none;font-size:11px;font-weight:700;background:#fff;color:var(--ink);border-radius:3px;padding:0 4px}
+.blk .tx{display:flex;flex-direction:column;line-height:1.15;min-width:0;overflow:hidden}
+.blk .tx b,.blk .tx span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.blk .tx span{font-size:11px;opacity:.85}
+.blk.moved::after{content:"";position:absolute;right:3px;top:3px;width:6px;height:6px;border-radius:50%;background:var(--ink)}
+.blk.final.moved::after{background:#fff}
+.blk.dragging{opacity:.85;z-index:5;cursor:grabbing;box-shadow:0 6px 16px rgba(0,0,0,.25)}
+.blk.sel{outline:3px solid var(--ink);outline-offset:1px;z-index:1}
+.blk.dim{opacity:.18}
+.offblk{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(135deg,#eef0f5 0 6px,transparent 6px 12px);color:var(--muted);font-size:11.5px;display:flex;align-items:center;justify-content:center}
+.links{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
+.links path{fill:none;stroke-width:1.6;stroke-dasharray:5 4;opacity:.9}
+@media (max-width:1100px){.calwrap{grid-template-columns:minmax(0,1fr)}.orders{max-height:none;position:static}.pc .tiles{grid-template-columns:1fr}}
+`;
+  document.head.appendChild(css);
+  render();
+})();
