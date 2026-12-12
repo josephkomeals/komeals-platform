@@ -126,3 +126,23 @@ export async function dropKatanaCache(db: D1Database, key: string) {
     /* table not there yet */
   }
 }
+
+/** Calendar day (YYYY-MM-DD) in London time. */
+export const londonDay = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+export const addDays = (day: string, n: number) => {
+  const d = new Date(`${day}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
+/** Every page of a Katana list (250 a page, up to maxPages). */
+export async function allPages<T>(key: string, path: string, maxPages = 8) {
+  const out: T[] = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const r = await katanaGet<T>(key, `${path}${path.includes('?') ? '&' : '?'}limit=250&page=${page}`);
+    out.push(...r.data);
+    if (!r.more) break;
+  }
+  return out;
+}
+

@@ -8,7 +8,7 @@ import { Doc } from '../shared/layout';
 import type { AppEnv } from '../shared/types';
 import { Flash, fmtNum, fmtWhen, withMsg } from '../modules/production/common';
 import { audit } from '../shared/auth';
-import { cachedKatana, dropKatanaCache, katanaGet } from '../modules/production/katana';
+import { addDays, allPages, cachedKatana, dropKatanaCache, katanaGet, londonDay } from '../modules/production/katana';
 import type { Item } from '../modules/production/items';
 import { bestUnit, loadUnits, withSmallMetric, type Unit } from '../modules/production/units';
 
@@ -102,24 +102,6 @@ type OpRow = {
 type Operator = { id: number; operator_name: string };
 
 const OPEN_OP = ['NOT_STARTED', 'IN_PROGRESS', 'PAUSED', 'BLOCKED'];
-
-/** Calendar day (YYYY-MM-DD) in London time. */
-const londonDay = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
-const addDays = (day: string, n: number) => {
-  const d = new Date(`${day}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-};
-
-async function allPages<T>(key: string, path: string, maxPages = 8) {
-  const out: T[] = [];
-  for (let page = 1; page <= maxPages; page++) {
-    const r = await katanaGet<T>(key, `${path}${path.includes('?') ? '&' : '?'}limit=250&page=${page}`);
-    out.push(...r.data);
-    if (!r.more) break;
-  }
-  return out;
-}
 
 /** The Katana operator for this app user: matched by full name, then first name. */
 export function operatorFor(ops: Operator[], userName: string) {
