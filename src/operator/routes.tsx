@@ -10,7 +10,7 @@ import { Flash, fmtNum, fmtWhen, withMsg } from '../modules/production/common';
 import { audit } from '../shared/auth';
 import { cachedKatana, dropKatanaCache, katanaGet } from '../modules/production/katana';
 import type { Item } from '../modules/production/items';
-import { bestUnit, loadUnits, type Unit } from '../modules/production/units';
+import { bestUnit, loadUnits, withSmallMetric, type Unit } from '../modules/production/units';
 
 export const operatorRoutes = new Hono<AppEnv>();
 
@@ -352,7 +352,7 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
   for (const r of rows) {
     const it = items.get(r.variant_id);
     const base = it?.uom || '';
-    const units = it ? (await loadUnits(c.env.DB, it)).filter((u) => u.show_operators || u.is_default).map((u) => ({ ...u, factor: Number(u.factor) || 1 })) : [];
+    const units = it ? withSmallMetric(await loadUnits(c.env.DB, it), base).filter((u) => u.show_operators || u.is_default).map((u) => ({ ...u, factor: Number(u.factor) || 1 })) : [];
     const per = Number(r.planned_quantity_per_unit) || 0;
     lines.push({ name: it?.name ?? `Katana item ${r.variant_id}`, base, perUnit: per, total: per * qty, units, mode: it?.unit_mode ?? 'auto', notes: r.notes });
   }

@@ -70,6 +70,17 @@ export function bestUnit(amount: number, units: Unit[], mode: string | null | un
   );
 }
 
+/**
+ * Kitchen app: when the stock unit is kg or L and the item has no g / ml unit at all, add it,
+ * so small amounts read as 80 g rather than 0.08 Kg. A g / ml unit saved as Hidden stays hidden.
+ */
+export function withSmallMetric(all: Unit[], base: string): Unit[] {
+  const small = norm(base) === 'kg' ? 'g' : norm(base) === 'l' ? 'ml' : null;
+  if (!small || all.some((u) => norm(u.name) === small)) return all;
+  const f = stdFactor(small, base)!;
+  return [...all, { name: small, source: 'standard', eq_qty: f, eq_unit: base, factor: f, show_operators: 1, is_default: 0 }];
+}
+
 /** Units for an item: Katana's own two first (always present, values from Katana), then the saved ones. */
 export async function loadUnits(db: D1Database, it: Item): Promise<Unit[]> {
   const saved = (await db.prepare('SELECT * FROM item_units WHERE item_id = ? ORDER BY rank').bind(it.id).all<Unit>()).results;
