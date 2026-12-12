@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Assign jobs</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F3F4F6}
+a{color:#0F5C55}a:hover{color:#0A3F3A}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="min-height: 980px; background: #F3F4F6; font-family: Inter, system-ui, sans-serif; color: #16181D; display: flex; flex-direction: column">
+
+  <header style="background: #16181D; color: #FFFFFF; display: flex; flex-wrap: wrap; align-items: center; gap: 24px; padding: 0 24px; min-height: 60px">
+    <div style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 19px; letter-spacing: -0.01em">Shop Floor</div>
+    <nav aria-label="Main" style="display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 auto">
+      <a href="Main.dc.html" style="color: #FFFFFF; background: #2B2F37; text-decoration: none; padding: 10px 14px; border-radius: 8px; font-size: 14px; font-weight: 600">Assign jobs</a>
+      <a href="Operator.dc.html" style="color: #C9CDD4; text-decoration: none; padding: 10px 14px; border-radius: 8px; font-size: 14px; font-weight: 500">Operator view</a>
+      <a href="TimeLog.dc.html" style="color: #C9CDD4; text-decoration: none; padding: 10px 14px; border-radius: 8px; font-size: 14px; font-weight: 500; position: relative">Time log</a>
+      <a href="Units.dc.html" style="color: #C9CDD4; text-decoration: none; padding: 10px 14px; border-radius: 8px; font-size: 14px; font-weight: 500">Items &amp; units</a>
+    </nav>
+    <div style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: #C9CDD4">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5EC2B7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"></path><path d="M21 4v5h-5"></path></svg>
+      Synced with Katana · 2 min ago
+    </div>
+  </header>
+
+  <div style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; padding: 24px 24px 16px">
+    <div>
+      <div style="font-size: 13px; font-weight: 600; color: #5B616E; text-transform: uppercase; letter-spacing: 0.06em">Tuesday, Dec 1 · Main kitchen</div>
+      <h1 style="margin: 4px 0 0; font-family: 'Space Grotesk', sans-serif; font-size: 30px; font-weight: 700; letter-spacing: -0.02em">Assign jobs to operators</h1>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px">
+      <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #5B616E">Shift
+        <select style="height: 40px; border: 1px solid #D3D6DC; border-radius: 8px; padding: 0 10px; font: inherit; font-size: 14px; color: #16181D; background: #FFFFFF"><option>Morning · 6:00–14:30</option><option>Evening · 14:30–23:00</option></select>
+      </label>
+      <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #5B616E">Show operators
+        <select style="height: 40px; border: 1px solid #D3D6DC; border-radius: 8px; padding: 0 10px; font: inherit; font-size: 14px; color: #16181D; background: #FFFFFF"><option>Shop floor (4)</option><option>Warehouse (2)</option><option>All (6)</option></select>
+      </label>
+    </div>
+  </div>
+
+  <sc-if value="{{ hasSelection }}" hint-placeholder-val="{{ false }}">
+    <div style="margin: 0 24px 12px; background: #0F5C55; color: #FFFFFF; border-radius: 10px; padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 14px">
+      <strong>{{ selectedLabel }}</strong>
+      <span style="opacity: 0.85">selected — tap “Assign here” on an operator, or</span>
+      <button type="button" onClick="{{ clearSel }}" style="margin-left: auto; height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.5); background: transparent; color: #FFFFFF; font-size: 13px; font-weight: 600; cursor: pointer">Cancel</button>
+    </div>
+  </sc-if>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 16px; padding: 0 24px 32px; align-items: flex-start">
+
+    <section aria-label="Unassigned operations" style="flex: 1 1 300px; max-width: 340px; min-width: 0; background: #FFFFFF; border: 1px solid #E2E4E8; border-radius: 12px; display: flex; flex-direction: column">
+      <div style="padding: 16px 16px 12px; border-bottom: 1px solid #E2E4E8; display: flex; align-items: center; justify-content: space-between">
+        <h2 style="margin: 0; font-size: 15px; font-weight: 700">Unassigned from Katana</h2>
+        <span style="background: #FDE7D9; color: #8A3A0E; font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 99px">{{ queueCount }}</span>
+      </div>
+      <div style="padding: 12px; display: flex; flex-direction: column; gap: 10px">
+        <sc-for list="{{ queue }}" as="job" hint-placeholder-count="4">
+          <button type="button" onClick="{{ job.pick }}" style="{{ job.cardStyle }}">
+            <div style="display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: #5B616E; font-weight: 600"><span>MO {{ job.mo }}</span><span>Due {{ job.due }}</span></div>
+            <div style="font-size: 14px; font-weight: 700; color: #16181D; margin-top: 4px">{{ job.product }}</div>
+            <div style="font-size: 13px; color: #3D424C; margin-top: 2px">{{ job.op }} · {{ job.qty }}</div>
+            <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap">
+              <span style="font-size: 12px; font-weight: 600; background: #EEF0F3; color: #3D424C; padding: 3px 8px; border-radius: 6px">Planned {{ job.planned }}</span>
+              <span style="font-size: 12px; font-weight: 600; background: #EEF0F3; color: #3D424C; padding: 3px 8px; border-radius: 6px">{{ job.resource }}</span>
+            </div>
+          </button>
+        </sc-for>
+        <sc-if value="{{ queueEmpty }}" hint-placeholder-val="{{ false }}">
+          <div style="padding: 24px 8px; text-align: center; color: #5B616E; font-size: 14px">Everything is assigned.</div>
+        </sc-if>
+      </div>
+    </section>
+
+    <div style="flex: 999 1 640px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px">
+      <sc-for list="{{ lanes }}" as="lane" hint-placeholder-count="4">
+        <section aria-label="{{ lane.name }}" style="background: #FFFFFF; border: 1px solid #E2E4E8; border-radius: 12px; display: flex; flex-direction: column; min-width: 0">
+          <div style="padding: 14px 14px 12px; border-bottom: 1px solid #E2E4E8; display: flex; flex-direction: column; gap: 8px">
+            <div style="display: flex; align-items: center; gap: 10px">
+              <div style="width: 36px; height: 36px; border-radius: 50%; background: #E3F1EF; color: #0F5C55; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px">{{ lane.initials }}</div>
+              <div style="min-width: 0; flex: 1">
+                <h2 style="margin: 0; font-size: 15px; font-weight: 700">{{ lane.name }}</h2>
+                <div style="font-size: 12px; color: #5B616E">{{ lane.status }}</div>
+              </div>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-size: 12px; color: #3D424C; font-weight: 600"><span>Load {{ lane.loadLabel }}</span><span>of 8h 00m</span></div>
+            <div style="height: 6px; background: #EEF0F3; border-radius: 99px; overflow: hidden"><div style="{{ lane.barStyle }}"></div></div>
+            <sc-if value="{{ hasSelection }}" hint-placeholder-val="{{ false }}">
+              <button type="button" onClick="{{ lane.assign }}" style="height: 44px; border-radius: 8px; border: 2px dashed #0F5C55; background: #E3F1EF; color: #0F5C55; font-size: 14px; font-weight: 700; cursor: pointer">+ Assign here</button>
+            </sc-if>
+          </div>
+          <div style="padding: 10px; display: flex; flex-direction: column; gap: 8px">
+            <sc-for list="{{ lane.jobs }}" as="job" hint-placeholder-count="2">
+              <div style="border: 1px solid #E2E4E8; border-radius: 10px; padding: 10px 12px; background: #FBFBFC">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px">
+                  <span style="font-size: 12px; color: #5B616E; font-weight: 600">#{{ job.seq }} · MO {{ job.mo }}</span>
+                  <span style="{{ job.chipStyle }}">{{ job.status }}</span>
+                </div>
+                <div style="font-size: 14px; font-weight: 700; margin-top: 4px">{{ job.product }}</div>
+                <div style="font-size: 13px; color: #3D424C">{{ job.op }} · {{ job.qty }}</div>
+                <div style="display: flex; justify-content: space-between; font-size: 12px; margin-top: 8px; color: #3D424C">
+                  <span>Planned <strong>{{ job.planned }}</strong></span>
+                  <span>Actual <strong>{{ job.actual }}</strong></span>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+        </section>
+      </sc-for>
+    </div>
+  </div>
+  <div style="padding: 0 24px 24px; font-size: 12px; color: #5B616E">Sample data shaped on your Katana items and operators. Assigning here writes the operator back to the Katana MO operation.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":980}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { selected: null, moved: {} };
+  }
+  renderVals() {
+    var self = this;
+    var jobs = {
+      q1: { mo: '193031 / 1', product: 'APPLE STRUDEL ROLL', op: 'Roll & assemble', qty: '40 roll', planned: '1h 40m', mins: 100, due: 'Tue 10:00', resource: 'Pastry table' },
+      q2: { mo: '193032 / 1', product: 'BEEF STOCK', op: 'Simmer & strain', qty: '24 qt', planned: '3h 30m', mins: 210, due: 'Tue 12:00', resource: 'Kettle 2' },
+      q3: { mo: '193033 / 2', product: 'CAESAR DRESSING', op: 'Mix & portion', qty: '3 gal', planned: '35m', mins: 35, due: 'Tue 11:00', resource: 'Cold prep' },
+      q4: { mo: '193034 / 1', product: '5025 GRILLED NORWEGIAN SALMON', op: 'Pack & label', qty: '120 ea', planned: '1h 15m', mins: 75, due: 'Tue 13:30', resource: 'Pack line' }
+    };
+    var base = {
+      chef: [
+        { mo: '193028 / 1', product: 'BEEF GRAVY SAUCE', op: 'Cook & thicken', qty: '16 qt', planned: '1h 10m', mins: 70, actual: '48m', status: 'In progress' },
+        { mo: '193029 / 1', product: 'BABY CARROTS CAULIFLOWER AND BROCCOLI', op: 'Roast', qty: '45 lb', planned: '50m', mins: 50, actual: '—', status: 'Next' }
+      ],
+      st1: [
+        { mo: '193025 / 2', product: 'BABY CARROTS HAND PEELED W/ STEM', op: 'Peel & trim', qty: '300 ea', planned: '2h 00m', mins: 120, actual: '1h 22m', status: 'Paused' }
+      ],
+      rabbi: [
+        { mo: '193028 / 1', product: 'BEEF GRAVY SAUCE', op: 'Kashrut check', qty: '16 qt', planned: '10m', mins: 10, actual: '—', status: 'Next' }
+      ],
+      dispatch: [
+        { mo: '193024 / 3', product: '1307 FRUIT TART', op: 'Pack & label', qty: '13 ea', planned: '20m', mins: 20, actual: '18m', status: 'Done' }
+      ]
+    };
+    var laneDefs = [
+      { id: 'chef', name: 'Chef', initials: 'CH', status: 'Clocked in 6:02 · on job' },
+      { id: 'st1', name: 'Station 1', initials: 'S1', status: 'Clocked in 6:10 · on break' },
+      { id: 'rabbi', name: 'Rabbi', initials: 'RB', status: 'Clocked in 7:00 · available' },
+      { id: 'dispatch', name: 'Dispatch Table', initials: 'DT', status: 'Clocked in 6:30 · available' }
+    ];
+    var chip = function (s) {
+      var c = { 'In progress': ['#DDEBFB', '#1D4E89'], 'Paused': ['#FDE7D9', '#8A3A0E'], 'Done': ['#E3F1EF', '#0F5C55'], 'Next': ['#EEF0F3', '#3D424C'] }[s] || ['#EEF0F3', '#3D424C'];
+      return 'font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 99px; background: ' + c[0] + '; color: ' + c[1];
+    };
+    var fmt = function (m) { var h = Math.floor(m / 60), r = m % 60; return h + 'h ' + (r < 10 ? '0' : '') + r + 'm'; };
+    var moved = this.state.moved;
+    var sel = this.state.selected;
+    var queue = Object.keys(jobs).filter(function (k) { return !moved[k]; }).map(function (k) {
+      var j = jobs[k];
+      var on = sel === k;
+      return Object.assign({}, j, {
+        pick: function () { self.setState({ selected: on ? null : k }); },
+        cardStyle: 'text-align: left; width: 100%; cursor: pointer; font-family: inherit; border-radius: 10px; padding: 12px; background: ' + (on ? '#E3F1EF' : '#FFFFFF') + '; border: 2px solid ' + (on ? '#0F5C55' : '#E2E4E8')
+      });
+    });
+    var lanes = laneDefs.map(function (l) {
+      var list = base[l.id].slice();
+      Object.keys(moved).forEach(function (k) { if (moved[k] === l.id) list.push(Object.assign({}, jobs[k], { actual: '—', status: 'Next' })); });
+      var total = list.reduce(function (s, j) { return s + j.mins; }, 0);
+      var pct = Math.min(100, Math.round(total / 480 * 100));
+      return Object.assign({}, l, {
+        jobs: list.map(function (j, i) { return Object.assign({}, j, { seq: i + 1, chipStyle: chip(j.status) }); }),
+        loadLabel: fmt(total),
+        barStyle: 'height: 100%; width: ' + pct + '%; background: ' + (pct > 90 ? '#C2410C' : '#0F5C55') + '; border-radius: 99px',
+        assign: function () { if (!sel) return; var m = Object.assign({}, moved); m[sel] = l.id; self.setState({ moved: m, selected: null }); }
+      });
+    });
+    return {
+      queue: queue,
+      queueCount: queue.length,
+      queueEmpty: queue.length === 0,
+      lanes: lanes,
+      hasSelection: !!sel,
+      selectedLabel: sel ? jobs[sel].product + ' · ' + jobs[sel].op : '',
+      clearSel: function () { self.setState({ selected: null }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

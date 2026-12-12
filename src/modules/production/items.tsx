@@ -7,12 +7,14 @@ import { Shell } from '../../shared/layout';
 import { audit } from '../../shared/auth';
 import type { AppEnv } from '../../shared/types';
 import { Flash, KOSHER, KosherPill, isKosher, kosherLabel, MACHINE_TYPES, editorsOnlyForPosts, fmtNum, fmtWhen, loadResources, numField, withMsg, type Resource } from './common';
-import { fetchKatanaProducts } from './katana';
+import { fetchKatanaItems } from './katana';
+import { UnitsSection, unitRoutes } from './units';
 
 export const itemRoutes = new Hono<AppEnv>();
 itemRoutes.use('*', editorsOnlyForPosts);
+itemRoutes.route('/', unitRoutes);
 
-type Item = {
+export type Item = {
   id: number;
   katana_variant_id: number;
   katana_product_id: number | null;
@@ -21,6 +23,9 @@ type Item = {
   uom: string | null;
   category: string | null;
   is_producible: number;
+  kind: string;
+  purchase_uom: string | null;
+  purchase_uom_rate: number | null;
   synced_at: string;
 };
 type Task = { id?: number; name: string; resource_id: number | null; setup_min: number; minutes: number; per_qty: number };
@@ -45,10 +50,13 @@ const isMachineType = (t: string) => (MACHINE_TYPES as readonly string[]).includ
 itemRoutes.get('/', async (c) => {
   const user = c.get('user')!;
   const q = (c.req.query('q') ?? '').trim();
-  const all = c.req.query('all') === '1';
+  const kind = c.req.query('kind') ?? '';
   const where: string[] = [];
   const binds: unknown[] = [];
-  if (!all) where.push('i.is_producible = 1');
+  if (kind === 'product' || kind === 'material') {
+    where.push('i.kind = ?');
+    binds.push(kind);
+  }
   if (q) {
     where.push('(i.name LIKE ? OR i.sku LIKE ?)');
     binds.push(`%${q}%`, `%${q}%`);
@@ -75,7 +83,7 @@ itemRoutes.get('/', async (c) => {
       <div>
         <h1>Items</h1>
         <p class="sub">
-          Copied from Katana. Open an item to add its production info: who does each task, which machine, and how long.
+          Copied from Katana. Open an item to add its units and production info: who does each task, which machine, and how long.
         </p>
       </div>
       <Flash msg={c.req.query('msg')} err={c.req.query('err')} />
@@ -97,10 +105,15 @@ itemRoutes.get('/', async (c) => {
         <div class="card-h" style="flex-wrap:wrap">
           <form class="row" method="get" action="/items" style="flex:1">
             <input name="q" value={q} placeholder="Search name or SKU" style="width:260px" />
-            <label style="flex-direction:row;align-items:center;gap:6px">
-              <input type="checkbox" name="all" value="1" checked={all} style="height:auto" />
-              Include items Katana doesn't make
-            </label>
+            <select name="kind">
+              <option value="">All items</option>
+              <option value="product" selected={kind === 'product'}>
+                Products
+              </option>
+              <option value="material" selected={kind === 'material'}>
+                Ingredients and materials
+              </option>
+            </select>
             <button class="btn ghost small" type="submit">
               Search
             </button>
@@ -119,6 +132,7 @@ itemRoutes.get('/', async (c) => {
               <tr>
                 <th>Item</th>
                 <th>SKU</th>
+                <th>Type</th>
                 <th>Category</th>
                 <th>Unit</th>
                 <th>Pareve / Meaty</th>
@@ -132,6 +146,7 @@ itemRoutes.get('/', async (c) => {
                     <a href={`/items/${r.id}`}>{r.name}</a>
                   </td>
                   <td>{r.sku ?? <span class="muted">None</span>}</td>
+                  <td>{r.kind === 'material' ? 'Ingredient / material' : 'Product'}</td>
                   <td>{r.category ?? ''}</td>
                   <td>{unit(r)}</td>
                   <td>{r.prod_updated ? <KosherPill k={r.kosher} /> : ''}</td>
@@ -168,24 +183,26 @@ itemRoutes.post('/sync', async (c) => {
     );
   let items;
   try {
-    items = await fetchKatanaProducts(key);
+    items = await fetchKatanaItems(key);
   } catch (e) {
     return c.redirect(withMsg('/items', `Couldn't copy from Katana: ${(e as Error).message}`, false));
   }
   const now = new Date().toISOString();
   const stmt = c.env.DB.prepare(
-    `INSERT INTO items (katana_variant_id, katana_product_id, sku, name, uom, category, is_producible, synced_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(katana_variant_id) DO UPDATE SET katana_product_id = excluded.katana_product_id, sku = excluded.sku,
+    `INSERT INTO items (katana_variant_id, katana_product_id, kind, sku, name, uom, category, is_producible, purchase_uom, purchase_uom_rate, synced_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(katana_variant_id) DO UPDATE SET katana_product_id = excluded.katana_product_id, kind = excluded.kind, sku = excluded.sku,
        name = excluded.name, uom = excluded.uom, category = excluded.category, is_producible = excluded.is_producible,
-       synced_at = excluded.synced_at`,
+       purchase_uom = excluded.purchase_uom, purchase_uom_rate = excluded.purchase_uom_rate, synced_at = excluded.synced_at`,
   );
   const before = (await c.env.DB.prepare('SELECT COUNT(*) AS n FROM items').first<{ n: number }>())?.n ?? 0;
   for (let i = 0; i < items.length; i += 50) {
     await c.env.DB.batch(
       items
         .slice(i, i + 50)
-        .map((it) => stmt.bind(it.katana_variant_id, it.katana_product_id, it.sku, it.name, it.uom, it.category, it.is_producible, now)),
+        .map((it) =>
+          stmt.bind(it.katana_variant_id, it.katana_product_id, it.kind, it.sku, it.name, it.uom, it.category, it.is_producible, it.purchase_uom, it.purchase_uom_rate, now),
+        ),
     );
   }
   const after = (await c.env.DB.prepare('SELECT COUNT(*) AS n FROM items').first<{ n: number }>())?.n ?? 0;
@@ -235,6 +252,8 @@ itemRoutes.get('/:id{[0-9]+}', async (c) => {
         </p>
       </div>
       <Flash msg={c.req.query('msg')} err={c.req.query('err')} />
+
+      <UnitsSection db={c.env.DB} item={item} canEdit={canEdit} editing={canEdit && c.req.query('edit') === 'units'} check={c.req.query('check')} />
 
       <section class="card" style="overflow:hidden">
         <div class="card-h">

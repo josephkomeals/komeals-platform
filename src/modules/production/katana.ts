@@ -1,4 +1,4 @@
-// Read-only Katana client: copies items across so production info can be attached to them.
+// Read-only Katana client: copies items across so production info and units can be attached to them.
 // Katana API: https://developer.katanamrp.com — bearer token from Katana Settings → API.
 
 const BASE = 'https://api.katanamrp.com/v1';
@@ -7,24 +7,35 @@ type KatanaVariant = {
   id: number;
   sku: string | null;
   product_id: number | null;
+  material_id: number | null;
   type: string;
-  product_or_material?: { name: string; uom: string | null; category_name: string | null; is_producible?: boolean } | null;
+  product_or_material?: {
+    name: string;
+    uom: string | null;
+    category_name: string | null;
+    is_producible?: boolean;
+    purchase_uom?: string | null;
+    purchase_uom_conversion_rate?: string | number | null;
+  } | null;
 };
 
 export type SyncedItem = {
   katana_variant_id: number;
   katana_product_id: number | null;
+  kind: 'product' | 'material';
   sku: string | null;
   name: string;
   uom: string | null;
   category: string | null;
   is_producible: number;
+  purchase_uom: string | null;
+  purchase_uom_rate: number | null;
 };
 
-/** All product variants (not materials), paged. Stops after 40 pages (10,000 items) as a safety net. */
-export async function fetchKatanaProducts(apiKey: string): Promise<SyncedItem[]> {
+/** All product and material variants, paged. Stops after 80 pages (20,000 items) as a safety net. */
+export async function fetchKatanaItems(apiKey: string): Promise<SyncedItem[]> {
   const out: SyncedItem[] = [];
-  for (let page = 1; page <= 40; page++) {
+  for (let page = 1; page <= 80; page++) {
     const res = await fetch(`${BASE}/variants?extend=product_or_material&limit=250&page=${page}`, {
       headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
     });
@@ -32,15 +43,20 @@ export async function fetchKatanaProducts(apiKey: string): Promise<SyncedItem[]>
     if (!res.ok) throw new Error(`Katana answered ${res.status}.`);
     const body = (await res.json()) as { data: KatanaVariant[] };
     for (const v of body.data) {
-      if (v.type !== 'product' || !v.product_or_material) continue;
+      const pm = v.product_or_material;
+      if ((v.type !== 'product' && v.type !== 'material') || !pm) continue;
+      const rate = pm.purchase_uom_conversion_rate == null ? null : Number(pm.purchase_uom_conversion_rate);
       out.push({
         katana_variant_id: v.id,
-        katana_product_id: v.product_id,
-        sku: v.sku,
-        name: v.product_or_material.name,
-        uom: v.product_or_material.uom,
-        category: v.product_or_material.category_name,
-        is_producible: v.product_or_material.is_producible ? 1 : 0,
+        katana_product_id: v.product_id ?? v.material_id,
+        kind: v.type,
+        sku: v.sku || null,
+        name: pm.name,
+        uom: pm.uom,
+        category: pm.category_name,
+        is_producible: v.type === 'product' && pm.is_producible !== false ? 1 : 0,
+        purchase_uom: pm.purchase_uom || null,
+        purchase_uom_rate: rate && Number.isFinite(rate) && rate > 0 ? rate : null,
       });
     }
     const pg = JSON.parse(res.headers.get('X-Pagination') ?? '{}') as { last_page?: string };
