@@ -8,6 +8,7 @@ import m0003 from '../../migrations/0003_items_and_production_info.sql';
 import m0004 from '../../migrations/0004_pareve_and_meaty.sql';
 import m0005 from '../../migrations/0005_kitchen_team_and_machines.sql';
 import m0006 from '../../migrations/0006_item_units.sql';
+import m0007 from '../../migrations/0007_item_nutrition.sql';
 
 export const MIGRATIONS: { name: string; sql: string }[] = [
   { name: '0001_foundation.sql', sql: m0001 },
@@ -16,6 +17,7 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   { name: '0004_pareve_and_meaty.sql', sql: m0004 },
   { name: '0005_kitchen_team_and_machines.sql', sql: m0005 },
   { name: '0006_item_units.sql', sql: m0006 },
+  { name: '0007_item_nutrition.sql', sql: m0007 },
 ];
 
 /** Split a migration file into statements: drop -- comments, split on ; at line ends. */

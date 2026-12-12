@@ -9,10 +9,13 @@ import type { AppEnv } from '../../shared/types';
 import { Flash, KOSHER, KosherPill, isKosher, kosherLabel, MACHINE_TYPES, editorsOnlyForPosts, fmtNum, fmtWhen, loadResources, numField, withMsg, type Resource } from './common';
 import { fetchKatanaItems } from './katana';
 import { UnitsSection, unitRoutes } from './units';
+import { HistoryTab, InfoTab, ItemHeader, ItemListPane, TransactionsTab, tabsFor, type Tab } from './item-tabs';
+import { NutritionTab, nutritionRoutes } from './nutrition';
 
 export const itemRoutes = new Hono<AppEnv>();
 itemRoutes.use('*', editorsOnlyForPosts);
 itemRoutes.route('/', unitRoutes);
+itemRoutes.route('/', nutritionRoutes);
 
 export type Item = {
   id: number;
@@ -231,30 +234,33 @@ itemRoutes.get('/:id{[0-9]+}', async (c) => {
   if (!data) return c.redirect(withMsg('/items', 'That item no longer exists.', false));
   const { item, prod, tasks, steps } = data;
   const canEdit = user.role !== 'operator';
-  const editing = canEdit && c.req.query('edit') === '1';
-  const resources = await loadResources(c.env.DB, !editing);
-  const byId = new Map(resources.map((r) => [r.id, r]));
-  const people = resources.filter((r) => r.kind === 'person');
-  const machines = resources.filter((r) => r.kind === 'machine');
-  const u = unit(item);
-  const tryQty = numField(c.req.query('qty'), 0) || 0;
+  const edit = canEdit ? c.req.query('edit') ?? '' : '';
+  const wanted = (c.req.query('tab') ?? (edit === '1' ? 'production' : 'info')) as Tab;
+  const tab: Tab = tabsFor(item).some((t) => t.key === wanted) ? wanted : 'info';
+  const q = (c.req.query('q') ?? '').trim();
+  const kind = c.req.query('kind') ?? '';
+  const keep = new URLSearchParams();
+  if (q) keep.set('q', q);
+  if (kind) keep.set('kind', kind);
+  const listQuery = keep.toString();
+  const editHref = !canEdit
+    ? null
+    : tab === 'info'
+      ? `/items/${id}?edit=units#units`
+      : tab === 'production'
+        ? `/items/${id}?tab=production&edit=1`
+        : tab === 'nutrition'
+          ? `/items/${id}?tab=nutrition&edit=1`
+          : null;
 
-  return c.html(
-    <Shell title={item.name} path="/items" user={user} env={c.env.APP_ENV}>
-      <div>
-        <p class="sub">
-          <a href="/items">Items</a> /
-        </p>
-        <h1>{item.name}</h1>
-        <p class="sub">
-          {item.sku ? `SKU ${item.sku} · ` : ''}
-          {item.category ? `${item.category} · ` : ''}unit: {u} · copied from Katana {fmtWhen(item.synced_at)}
-        </p>
-      </div>
-      <Flash msg={c.req.query('msg')} err={c.req.query('err')} />
-
-      <UnitsSection db={c.env.DB} item={item} canEdit={canEdit} editing={canEdit && c.req.query('edit') === 'units'} check={c.req.query('check')} />
-
+  let body;
+  if (tab === 'production') {
+    const editing = edit === '1';
+    const resources = await loadResources(c.env.DB, !editing);
+    const byId = new Map(resources.map((r) => [r.id, r]));
+    const u = unit(item);
+    const tryQty = numField(c.req.query('qty'), 0) || 0;
+    body = (
       <section class="card" style="overflow:hidden">
         <div class="card-h">
           <h2 style="flex:1">Production</h2>
@@ -265,13 +271,22 @@ itemRoutes.get('/:id{[0-9]+}', async (c) => {
             </span>
           )}
           {canEdit && !editing && (
-            <a class="btn ghost small" href={`/items/${id}?edit=1`}>
+            <a class="btn ghost small" href={`/items/${id}?tab=production&edit=1`}>
               {prod ? 'Edit' : 'Add production info'}
             </a>
           )}
         </div>
         {editing ? (
-          <ProductionForm id={id} unit={u} tasks={tasks} steps={steps} notes={prod?.notes ?? ''} kosher={prod?.kosher ?? null} people={people} machines={machines} />
+          <ProductionForm
+            id={id}
+            unit={u}
+            tasks={tasks}
+            steps={steps}
+            notes={prod?.notes ?? ''}
+            kosher={prod?.kosher ?? null}
+            people={resources.filter((r) => r.kind === 'person')}
+            machines={resources.filter((r) => r.kind === 'machine')}
+          />
         ) : prod ? (
           <ProductionView unit={u} tasks={tasks} steps={steps} notes={prod.notes} kosher={prod.kosher} byId={byId} tryQty={tryQty} id={id} />
         ) : (
@@ -281,6 +296,44 @@ itemRoutes.get('/:id{[0-9]+}', async (c) => {
           </p>
         )}
       </section>
+    );
+  } else if (tab === 'nutrition') {
+    body = <NutritionTab db={c.env.DB} itemId={id} canEdit={canEdit} editing={edit === '1'} />;
+  } else if (tab === 'transactions') {
+    body = (
+      <TransactionsTab
+        item={item}
+        apiKey={c.env.KATANA_API_KEY}
+        type={c.req.query('type') ?? ''}
+        page={Math.max(1, Math.floor(numField(c.req.query('page'), 1) || 1))}
+        listQuery={listQuery}
+      />
+    );
+  } else if (tab === 'history') {
+    body = <HistoryTab db={c.env.DB} item={item} />;
+  } else {
+    body = (
+      <InfoTab
+        item={item}
+        kosher={prod?.kosher ?? null}
+        apiKey={c.env.KATANA_API_KEY}
+        units={<UnitsSection db={c.env.DB} item={item} canEdit={canEdit} editing={edit === 'units'} check={c.req.query('check')} />}
+      />
+    );
+  }
+
+  return c.html(
+    <Shell title={item.name} path="/items" user={user} env={c.env.APP_ENV}>
+      <div class="split">
+        <ItemListPane db={c.env.DB} current={item} q={q} kind={kind} />
+        <div class="detail">
+          <ItemHeader item={item} tab={tab} kosher={item.kind === 'material' ? null : prod?.kosher ?? null} editHref={editHref} listQuery={listQuery} />
+          <div class="tab-b">
+            <Flash msg={c.req.query('msg')} err={c.req.query('err')} />
+            {body}
+          </div>
+        </div>
+      </div>
     </Shell>,
   );
 });
@@ -313,6 +366,7 @@ function ProductionView(props: {
           </span>
         </span>
         <form class="row" method="get" action={`/items/${props.id}`}>
+          <input type="hidden" name="tab" value="production" />
           <label>
             Work it out for
             <span class="row" style="gap:6px;align-items:center">
@@ -567,7 +621,7 @@ function ProductionForm(props: {
           <button class="btn" type="submit">
             Save
           </button>
-          <a class="btn ghost" href={`/items/${props.id}`}>
+          <a class="btn ghost" href={`/items/${props.id}?tab=production`}>
             Cancel
           </a>
         </div>
@@ -580,7 +634,7 @@ function ProductionForm(props: {
 
 itemRoutes.post('/:id{[0-9]+}/production', async (c) => {
   const id = Number(c.req.param('id'));
-  const back = `/items/${id}?edit=1`;
+  const back = `/items/${id}?tab=production&edit=1`;
   const data = await loadItem(c.env.DB, id);
   if (!data) return c.redirect(withMsg('/items', 'That item no longer exists.', false));
   const f = await c.req.parseBody();
@@ -674,5 +728,5 @@ itemRoutes.post('/:id{[0-9]+}/production', async (c) => {
     before: data.prod ? { notes: data.prod.notes, kosher: data.prod.kosher, tasks: strip(data.tasks), steps: strip(data.steps) } : null,
     after: { notes, kosher, tasks: strip(tasks), steps: strip(steps) },
   });
-  return c.redirect(withMsg(`/items/${id}`, 'Production info saved.'));
+  return c.redirect(withMsg(`/items/${id}?tab=production`, 'Production info saved.'));
 });

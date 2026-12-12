@@ -64,3 +64,32 @@ export async function fetchKatanaItems(apiKey: string): Promise<SyncedItem[]> {
   }
   return out;
 }
+
+/** One read-only GET against the Katana API. Returns the data rows and whether there is a later page. */
+export async function katanaGet<T>(apiKey: string, path: string): Promise<{ data: T[]; more: boolean }> {
+  const res = await fetch(`${BASE}${path}`, { headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' } });
+  if (res.status === 401) throw new Error('Katana rejected the API key.');
+  if (!res.ok) throw new Error(`Katana answered ${res.status}.`);
+  const body = (await res.json()) as { data: T[] };
+  const pg = JSON.parse(res.headers.get('X-Pagination') ?? '{}') as { last_page?: string };
+  return { data: body.data ?? [], more: pg.last_page === 'false' };
+}
+
+export type KatanaStock = {
+  location_id: number;
+  quantity_in_stock: string | null;
+  quantity_committed: string | null;
+  quantity_expected: string | null;
+  average_cost: string | null;
+  value_in_stock: string | null;
+};
+
+export type KatanaMovement = {
+  id: number;
+  resource_type: string;
+  caused_by_order_no: string | null;
+  movement_date: string;
+  quantity_change: number;
+  balance_after: number;
+  value_per_unit: number;
+};
