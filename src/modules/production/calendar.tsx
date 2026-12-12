@@ -97,7 +97,7 @@ calendarRoutes.get('/', async (c) => {
   else
     try {
       // Open orders and their jobs: one shared copy for everyone, refreshed every 5 minutes (Katana allows ~60 requests a minute).
-      const open = await cachedKatana(c.env.DB, 'cal_open', 300, async () => {
+      const open = await cachedKatana(c.env.DB, 'cal_open_v2', 300, async () => {
         const all: CalMO[] = [];
         for (const st of OPEN_MO) all.push(...(await allPages<CalMO>(key, `/manufacturing_orders?status=${st}`, 6)).map(slim));
         const ids = new Set(all.map((m) => m.id));
