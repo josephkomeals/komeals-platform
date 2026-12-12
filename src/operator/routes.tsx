@@ -8,7 +8,7 @@ import { Doc } from '../shared/layout';
 import type { AppEnv } from '../shared/types';
 import { Flash, fmtNum, fmtWhen, withMsg } from '../modules/production/common';
 import { audit } from '../shared/auth';
-import { katanaGet } from '../modules/production/katana';
+import { cachedKatana, dropKatanaCache, katanaGet } from '../modules/production/katana';
 import type { Item } from '../modules/production/items';
 import { loadUnits, type Unit } from '../modules/production/units';
 
@@ -150,15 +150,22 @@ operatorRoutes.get('/', async (c) => {
   let rows: OpRow[] = [];
   let ops: Operator[] = [];
   try {
-    const [mosA, mosB, opsList, ...rowLists] = await Promise.all([
-      allPages<MO>(key, '/manufacturing_orders?status=IN_PROGRESS', 4),
-      allPages<MO>(key, '/manufacturing_orders?status=NOT_STARTED', 4),
-      katanaGet<Operator>(key, '/operators?limit=250').then((r) => r.data),
-      ...OPEN_OP.map((st) => allPages<OpRow>(key, `/manufacturing_order_operation_rows?status=${st}`)),
-    ]);
-    mos = [...mosA, ...mosB];
-    ops = opsList;
-    rows = rowLists.flat();
+    // One shared snapshot for every tablet, refreshed at most every 90 seconds (Katana allows about 60 requests a minute).
+    ({ mos, ops, rows } = await cachedKatana(c.env.DB, 'op_jobs', 90, async () => {
+      const mosAll: MO[] = [];
+      for (const st of ['IN_PROGRESS', 'NOT_STARTED']) mosAll.push(...(await allPages<MO>(key, `/manufacturing_orders?status=${st}`, 4)));
+      const opsList = (await katanaGet<Operator>(key, '/operators?limit=250')).data;
+      const rowAll: OpRow[] = [];
+      for (const st of OPEN_OP) rowAll.push(...(await allPages<OpRow>(key, `/manufacturing_order_operation_rows?status=${st}`)));
+      const open = new Set(mosAll.map((m) => m.id));
+      return {
+        mos: mosAll.map((m) => ({ id: m.id, status: m.status, order_no: m.order_no, variant_id: m.variant_id, planned_quantity: m.planned_quantity, production_deadline_date: m.production_deadline_date, additional_info: null })),
+        ops: opsList.map((o) => ({ id: o.id, operator_name: o.operator_name })),
+        rows: rowAll
+          .filter((r) => open.has(r.manufacturing_order_id))
+          .map((r) => ({ id: r.id, manufacturing_order_id: r.manufacturing_order_id, operation_name: r.operation_name, status: r.status, rank: r.rank, assigned_operators: r.assigned_operators.map((o) => ({ operator_id: o.operator_id, name: o.name })) })),
+      };
+    }));
   } catch (e) {
     return c.html(
       <OpShell title="Jobs" name={user.name} office={user.role !== 'operator'}>
@@ -299,6 +306,7 @@ operatorRoutes.post('/op-row/:id{[0-9]+}/assign', async (c) => {
     if (!res.ok) throw new Error(`Katana answered ${res.status}.`);
     const after = (await katanaGet<OpRow>(key, `/manufacturing_order_operation_rows?ids=${rowId}`)).data[0];
     const ok = !!after?.assigned_operators.some((o) => o.operator_id === me.id);
+    await dropKatanaCache(c.env.DB, 'op_jobs');
     await audit(c.env.DB, user.id, 'katana_operation', rowId, 'assign', { mo: before.manufacturing_order_id, operation: before.operation_name, operator: me.operator_name, verified: ok });
     return c.redirect(ok ? withMsg(back, `${before.operation_name ?? 'Job'} is now assigned to you in Katana.`) : withMsg(back, 'Katana accepted the change but doesn’t show it yet. Check again in a minute.', false));
   } catch (e) {

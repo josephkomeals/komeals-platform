@@ -69,6 +69,7 @@ export async function fetchKatanaItems(apiKey: string): Promise<SyncedItem[]> {
 export async function katanaGet<T>(apiKey: string, path: string): Promise<{ data: T[]; more: boolean }> {
   const res = await fetch(`${BASE}${path}`, { headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' } });
   if (res.status === 401) throw new Error('Katana rejected the API key.');
+  if (res.status === 429) throw new Error('Katana is busy (too many requests this minute). Wait a minute and try again.');
   if (!res.ok) throw new Error(`Katana answered ${res.status}.`);
   const body = (await res.json()) as { data: T[] };
   const pg = JSON.parse(res.headers.get('X-Pagination') ?? '{}') as { last_page?: string };
@@ -93,3 +94,35 @@ export type KatanaMovement = {
   balance_after: number;
   value_per_unit: number;
 };
+
+const memo = new Map<string, { at: number; value: unknown }>();
+
+/** Keep a Katana answer for `ttlSec` seconds in the katana_cache table, shared by every user. Falls back to a live read. */
+export async function cachedKatana<T>(db: D1Database, key: string, ttlSec: number, load: () => Promise<T>): Promise<T> {
+  try {
+    const row = await db.prepare('SELECT body, fetched_at FROM katana_cache WHERE key = ?').bind(key).first<{ body: string; fetched_at: string }>();
+    if (row && Date.now() - Date.parse(row.fetched_at) < ttlSec * 1000) return JSON.parse(row.body) as T;
+  } catch {
+    // Table not there yet (database update not applied): keep a copy in this server's memory instead.
+    const hit = memo.get(key);
+    if (hit && Date.now() - hit.at < ttlSec * 1000) return hit.value as T;
+    const value = await load();
+    memo.set(key, { at: Date.now(), value });
+    return value;
+  }
+  const fresh = await load();
+  await db
+    .prepare('INSERT INTO katana_cache (key, body, fetched_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET body = excluded.body, fetched_at = excluded.fetched_at')
+    .bind(key, JSON.stringify(fresh), new Date().toISOString())
+    .run();
+  return fresh;
+}
+
+export async function dropKatanaCache(db: D1Database, key: string) {
+  memo.delete(key);
+  try {
+    await db.prepare('DELETE FROM katana_cache WHERE key = ?').bind(key).run();
+  } catch {
+    /* table not there yet */
+  }
+}
