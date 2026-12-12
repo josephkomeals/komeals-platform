@@ -61,7 +61,10 @@ function OpShell(props: { title: string; name: string; children: Child }) {
   );
 }
 
-const fmtAmt = (n: number) => (Math.abs(n) >= 10 ? fmtNum(n, 1) : Math.abs(n) >= 1 ? fmtNum(n, 2) : Number(n.toPrecision(3)).toString());
+const fmtAmt = (x: number) => {
+  const n = Number(x) || 0;
+  return Math.abs(n) >= 10 ? fmtNum(n, 1) : Math.abs(n) >= 1 ? fmtNum(n, 2) : Number(n.toPrecision(3)).toString();
+};
 
 async function itemsByVariant(db: D1Database, ids: number[]) {
   const out = new Map<number, Item>();
@@ -120,7 +123,7 @@ operatorRoutes.get('/', async (c) => {
                   {statusPill(m.status)}
                 </div>
                 <div class="q">
-                  {fmtNum(m.planned_quantity, 2)} {it?.uom ?? ''}
+                  {fmtNum(Number(m.planned_quantity) || 0, 2)} {it?.uom ?? ''}
                 </div>
                 <div class="m">
                   {m.order_no}
@@ -163,13 +166,14 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
   }
   const items = await itemsByVariant(c.env.DB, [mo.variant_id, ...rows.map((r) => r.variant_id)]);
   const product = items.get(mo.variant_id);
-  const qty = mo.planned_quantity;
+  const qty = Number(mo.planned_quantity) || 0; // Katana sends some numbers as strings
   const lines: { name: string; base: string; perUnit: number; total: number; units: Unit[]; notes: string | null }[] = [];
   for (const r of rows) {
     const it = items.get(r.variant_id);
     const base = it?.uom || '';
-    const units = it ? (await loadUnits(c.env.DB, it)).filter((u) => u.show_operators || u.is_default) : [];
-    lines.push({ name: it?.name ?? `Katana item ${r.variant_id}`, base, perUnit: r.planned_quantity_per_unit, total: r.planned_quantity_per_unit * qty, units, notes: r.notes });
+    const units = it ? (await loadUnits(c.env.DB, it)).filter((u) => u.show_operators || u.is_default).map((u) => ({ ...u, factor: Number(u.factor) || 1 })) : [];
+    const per = Number(r.planned_quantity_per_unit) || 0;
+    lines.push({ name: it?.name ?? `Katana item ${r.variant_id}`, base, perUnit: per, total: per * qty, units, notes: r.notes });
   }
   const pu = product?.uom || 'pcs';
   return c.html(
