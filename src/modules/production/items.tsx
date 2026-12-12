@@ -179,7 +179,7 @@ itemRoutes.post('/sync', async (c) => {
   const key = c.env.KATANA_API_KEY;
   if (!key)
     return c.redirect(
-      withMsg('/items', 'This version of the app can’t see a Katana API key. Add it as the KATANA_API_KEY secret on the komeals-platform-test Worker in Cloudflare. A key added after a build only reaches the app from the next build.', false),
+      withMsg('/items', 'This version of the app can’t see a Katana API key. Add it as the KATANA_API_KEY secret on the komeals-platform-test Worker in Cloudflare, under both Production and Previews Base. A key added after a build only reaches the app from the next build.', false),
     );
   let items;
   try {
