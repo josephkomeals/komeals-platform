@@ -95,13 +95,11 @@ export async function UnitsSection(props: { db: D1Database; item: Item; canEdit:
     <section class="card" style="overflow:hidden" id="units">
       <div class="card-h">
         <h2 style="flex:1">Units</h2>
-        <span class="muted" style="font-size:13px">
-          Stock unit in Katana: <b>{base}</b>
-          {it.purchase_uom ? ` · purchase unit: ${it.purchase_uom}` : ''}
-        </span>
         {props.canEdit && !props.editing && (
-          <a class="btn ghost small" href={`/items/${it.id}?edit=units#units`}>
-            Edit
+          <a class="icon-btn" href={`/items/${it.id}?edit=units#units`} title="Edit units" aria-label="Edit units">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" />
+            </svg>
           </a>
         )}
       </div>
@@ -114,9 +112,7 @@ export async function UnitsSection(props: { db: D1Database; item: Item; canEdit:
               <tr>
                 <th>Unit</th>
                 <th>Equals</th>
-                <th>Type</th>
-                <th>Operators see it</th>
-                <th>Operator default</th>
+                <th>Operators</th>
               </tr>
             </thead>
             <tbody>
@@ -129,10 +125,11 @@ export async function UnitsSection(props: { db: D1Database; item: Item; canEdit:
                     {u.source === 'katana' && u.factor === 1
                       ? '—'
                       : `${fmtSmall(u.eq_qty)} ${u.eq_unit}${norm(u.eq_unit) !== norm(base) ? ` (${fmtSmall(u.factor)} ${base})` : ''}`}
+                    <div class="muted" style="font-size:12px">{kindLabel(u, base)}</div>
                   </td>
-                  <td>{kindLabel(u, base)}</td>
-                  <td>{u.show_operators ? <span class="pill green">Yes</span> : <span class="pill">No</span>}</td>
-                  <td>{u.is_default ? <span class="pill blue">Default</span> : ''}</td>
+                  <td>
+                    {u.show_operators ? <span class="pill green">Shown</span> : <span class="pill">Hidden</span>} {u.is_default ? <span class="pill blue">Default</span> : ''}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -148,7 +145,7 @@ export async function UnitsSection(props: { db: D1Database; item: Item; canEdit:
                 </button>
               </form>
               {check > 0 && (
-                <div class="tiles" style="margin-top:12px">
+                <div class="tiles" style="margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(90px,1fr))">
                   {units.map((u) => (
                     <div class="card tile">
                       <div class="v">{fmtSmall(check / u.factor)}</div>

@@ -6,7 +6,8 @@ import { Hono } from 'hono';
 import type { Child } from 'hono/jsx';
 import { Doc } from '../shared/layout';
 import type { AppEnv } from '../shared/types';
-import { fmtNum, fmtWhen } from '../modules/production/common';
+import { Flash, fmtNum, fmtWhen, withMsg } from '../modules/production/common';
+import { audit } from '../shared/auth';
 import { katanaGet } from '../modules/production/katana';
 import type { Item } from '../modules/production/items';
 import { loadUnits, type Unit } from '../modules/production/units';
@@ -40,15 +41,23 @@ const css = `
 .ubtns button{min-width:52px;height:40px;border:1px solid var(--field);border-radius:8px;background:#fff;font:inherit;font-size:15px;cursor:pointer;padding:0 10px}
 .ubtns button.on{background:var(--blue);border-color:var(--blue);color:#fff}
 .back{font-size:15px}
+.seg{display:flex;gap:0;border:1px solid var(--field);border-radius:8px;overflow:hidden;width:max-content;max-width:100%}
+.seg a{padding:12px 18px;font-size:15px;color:var(--ink);text-decoration:none;border-right:1px solid var(--field)}.seg a:last-child{border-right:0}
+.seg a.on{background:var(--blue);color:#fff}.seg a:hover{text-decoration:none}
 `;
 
-function OpShell(props: { title: string; name: string; children: Child }) {
+function OpShell(props: { title: string; name: string; office?: boolean; children: Child }) {
   return (
     <Doc title={props.title}>
       <style dangerouslySetInnerHTML={{ __html: css }} />
       <header class="opbar">
         <b>KoMeals · Kitchen</b>
         <span class="grow" />
+        {props.office && (
+          <a href="/" style="color:#d6d9e6">
+            ← Back to the main app
+          </a>
+        )}
         <span>{props.name}</span>
         <form method="post" action="/logout">
           <button class="btn ghost small" type="submit" style="background:transparent;border-color:#4b5272;color:#fff">
@@ -79,65 +88,222 @@ async function itemsByVariant(db: D1Database, ids: number[]) {
 const statusPill = (s: string) =>
   s === 'IN_PROGRESS' ? <span class="pill blue">In progress</span> : s === 'BLOCKED' ? <span class="pill red">Blocked</span> : <span class="pill orange">Not started</span>;
 
-// ---------- Jobs: open make orders from Katana ----------
+// ---------- Jobs: open make order operations from Katana ----------
+// A job is one operation on a make order (for example "Plate" or "Packaging"); Katana assigns operators per operation.
+
+type OpRow = {
+  id: number;
+  manufacturing_order_id: number;
+  operation_name: string | null;
+  status: string;
+  rank: number;
+  assigned_operators: { operator_id: number; name: string }[];
+};
+type Operator = { id: number; operator_name: string };
+
+const OPEN_OP = ['NOT_STARTED', 'IN_PROGRESS', 'PAUSED', 'BLOCKED'];
+
+/** Calendar day (YYYY-MM-DD) in London time. */
+const londonDay = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+const addDays = (day: string, n: number) => {
+  const d = new Date(`${day}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
+async function allPages<T>(key: string, path: string, maxPages = 8) {
+  const out: T[] = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const r = await katanaGet<T>(key, `${path}${path.includes('?') ? '&' : '?'}limit=250&page=${page}`);
+    out.push(...r.data);
+    if (!r.more) break;
+  }
+  return out;
+}
+
+/** The Katana operator for this app user: matched by full name, then first name. */
+export function operatorFor(ops: Operator[], userName: string) {
+  const full = userName.trim().toLowerCase();
+  const first = full.split(/\s+/)[0];
+  return ops.find((o) => o.operator_name.trim().toLowerCase() === full) ?? ops.find((o) => o.operator_name.trim().toLowerCase() === first) ?? null;
+}
+
+const WHEN = [
+  { key: 'today', label: 'Due today' },
+  { key: 'tomorrow', label: 'Due tomorrow' },
+  { key: 'week', label: 'Due this week' },
+  { key: 'all', label: 'All open jobs' },
+] as const;
 
 operatorRoutes.get('/', async (c) => {
   const user = c.get('user')!;
   const key = c.env.KATANA_API_KEY;
+  const when = (WHEN.find((w) => w.key === c.req.query('when'))?.key ?? 'today') as (typeof WHEN)[number]['key'];
+  const who = ['me', 'unassigned', 'everyone'].includes(c.req.query('who') ?? '') ? (c.req.query('who') as string) : 'me';
   if (!key)
     return c.html(
-      <OpShell title="Jobs" name={user.name}>
+      <OpShell title="Jobs" name={user.name} office={user.role !== 'operator'}>
         <p class="msg">This app can’t reach Katana yet, so there are no jobs to show.</p>
       </OpShell>,
     );
   let mos: MO[] = [];
+  let rows: OpRow[] = [];
+  let ops: Operator[] = [];
   try {
-    const [a, b] = await Promise.all([
-      katanaGet<MO>(key, '/manufacturing_orders?status=IN_PROGRESS&limit=100'),
-      katanaGet<MO>(key, '/manufacturing_orders?status=NOT_STARTED&limit=100'),
+    const [mosA, mosB, opsList, ...rowLists] = await Promise.all([
+      allPages<MO>(key, '/manufacturing_orders?status=IN_PROGRESS', 4),
+      allPages<MO>(key, '/manufacturing_orders?status=NOT_STARTED', 4),
+      katanaGet<Operator>(key, '/operators?limit=250').then((r) => r.data),
+      ...OPEN_OP.map((st) => allPages<OpRow>(key, `/manufacturing_order_operation_rows?status=${st}`)),
     ]);
-    mos = [...a.data, ...b.data];
+    mos = [...mosA, ...mosB];
+    ops = opsList;
+    rows = rowLists.flat();
   } catch (e) {
     return c.html(
-      <OpShell title="Jobs" name={user.name}>
+      <OpShell title="Jobs" name={user.name} office={user.role !== 'operator'}>
         <p class="msg">Couldn't read jobs from Katana: {(e as Error).message}</p>
       </OpShell>,
     );
   }
-  mos.sort((x, y) => (x.status === 'IN_PROGRESS' ? 0 : 1) - (y.status === 'IN_PROGRESS' ? 0 : 1) || (x.production_deadline_date ?? '9').localeCompare(y.production_deadline_date ?? '9'));
-  const items = await itemsByVariant(c.env.DB, [...new Set(mos.map((m) => m.variant_id))]);
+  const me = operatorFor(ops, user.name);
+  const moById = new Map(mos.map((m) => [m.id, m]));
+  const today = londonDay(new Date());
+  const tomorrow = addDays(today, 1);
+  const dow = new Date(`${today}T12:00:00Z`).getUTCDay(); // 0 = Sunday
+  const sunday = addDays(today, dow === 0 ? 0 : 7 - dow);
+  const dueOk = (m: MO) => {
+    if (when === 'all') return true;
+    if (!m.production_deadline_date) return false;
+    const d = londonDay(new Date(m.production_deadline_date));
+    if (when === 'today') return d <= today; // overdue jobs stay on today's list
+    if (when === 'tomorrow') return d === tomorrow;
+    return d <= sunday;
+  };
+  const jobs = rows
+    .filter((r) => moById.has(r.manufacturing_order_id))
+    .filter((r) =>
+      who === 'unassigned' ? r.assigned_operators.length === 0 : who === 'me' ? !!me && r.assigned_operators.some((o) => o.operator_id === me.id) : true,
+    )
+    .filter((r) => dueOk(moById.get(r.manufacturing_order_id)!))
+    .sort((x, y) => {
+      const a = moById.get(x.manufacturing_order_id)!;
+      const b = moById.get(y.manufacturing_order_id)!;
+      return (a.production_deadline_date ?? '9').localeCompare(b.production_deadline_date ?? '9') || a.id - b.id || x.rank - y.rank;
+    });
+  const items = await itemsByVariant(c.env.DB, [...new Set(jobs.map((j) => moById.get(j.manufacturing_order_id)!.variant_id))]);
+  const link = (w: string, h: string) => `/op?when=${w}&who=${h}`;
+  const unassignedCount = rows.filter((r) => moById.has(r.manufacturing_order_id) && r.assigned_operators.length === 0 && dueOk(moById.get(r.manufacturing_order_id)!)).length;
   return c.html(
-    <OpShell title="Jobs" name={user.name}>
-      <div>
-        <h1>Jobs</h1>
-        <p class="sub">Open make orders from Katana. In progress first, then by deadline. Tap a job to see its recipe.</p>
+    <OpShell title="Jobs" name={user.name} office={user.role !== 'operator'}>
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <h1 style="flex:1">{who === 'unassigned' ? 'Not assigned' : who === 'everyone' ? 'Everyone’s jobs' : 'My jobs'}</h1>
+        <form method="get" action="/op">
+          <input type="hidden" name="who" value={who} />
+          <select name="when" onchange="this.form.submit()" style="height:44px;font-size:16px" aria-label="Which days">
+            {WHEN.map((w) => (
+              <option value={w.key} selected={w.key === when}>
+                {w.label}
+              </option>
+            ))}
+          </select>
+        </form>
       </div>
-      {mos.length ? (
+      <div class="seg">
+        <a class={who === 'me' ? 'on' : ''} href={link(when, 'me')}>
+          My jobs
+        </a>
+        <a class={who === 'unassigned' ? 'on' : ''} href={link(when, 'unassigned')}>
+          Not assigned{unassignedCount ? ` (${unassignedCount})` : ''}
+        </a>
+        <a class={who === 'everyone' ? 'on' : ''} href={link(when, 'everyone')}>
+          Everyone
+        </a>
+      </div>
+      <Flash msg={c.req.query('msg')} err={c.req.query('err')} />
+      {who === 'me' && !me && (
+        <p class="msg">
+          “{user.name}” isn’t an operator in Katana, so no jobs can be assigned to you. Ask the office to add you in Katana under Settings → Operators,
+          using the same name.
+        </p>
+      )}
+      {jobs.length ? (
         <div class="jobs">
-          {mos.map((m) => {
+          {jobs.map((j) => {
+            const m = moById.get(j.manufacturing_order_id)!;
             const it = items.get(m.variant_id);
+            const overdue = m.production_deadline_date && londonDay(new Date(m.production_deadline_date)) < today;
             return (
               <a class="job" href={`/op/mo/${m.id}`}>
                 <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
                   <span class="n">{it?.name ?? 'Item not copied yet'}</span>
-                  {statusPill(m.status)}
+                  {overdue ? <span class="pill red">Overdue</span> : opPill(j.status)}
                 </div>
                 <div class="q">
-                  {fmtNum(Number(m.planned_quantity) || 0, 2)} {it?.uom ?? ''}
+                  {j.operation_name ?? 'Job'} · {fmtNum(Number(m.planned_quantity) || 0, 2)} {it?.uom ?? ''}
                 </div>
                 <div class="m">
                   {m.order_no}
                   {m.production_deadline_date ? ` · due ${fmtWhen(m.production_deadline_date)}` : ''}
                 </div>
+                <div class="m">{j.assigned_operators.length ? j.assigned_operators.map((o) => o.name).join(', ') : 'Not assigned'}</div>
               </a>
             );
           })}
         </div>
       ) : (
-        <p class="muted">No open make orders in Katana.</p>
+        <p class="muted" style="font-size:16px">
+          No {who === 'unassigned' ? 'unassigned ' : ''}jobs {WHEN.find((w) => w.key === when)!.label.toLowerCase()}.
+        </p>
       )}
     </OpShell>,
   );
+});
+
+const opPill = (s: string) =>
+  s === 'IN_PROGRESS' ? (
+    <span class="pill blue">In progress</span>
+  ) : s === 'PAUSED' ? (
+    <span class="pill orange">Paused</span>
+  ) : s === 'BLOCKED' ? (
+    <span class="pill red">Blocked</span>
+  ) : s === 'COMPLETED' ? (
+    <span class="pill green">Done</span>
+  ) : (
+    <span class="pill orange">Not started</span>
+  );
+
+// ---------- Assign a job to me (writes to Katana) ----------
+// Only fills an empty assignment: it never takes a job from someone else. Checks Katana before and after, and logs it.
+
+operatorRoutes.post('/op-row/:id{[0-9]+}/assign', async (c) => {
+  const user = c.get('user')!;
+  const key = c.env.KATANA_API_KEY;
+  const rowId = c.req.param('id');
+  const moId = String((await c.req.parseBody())['mo'] ?? '');
+  const back = /^[0-9]+$/.test(moId) ? `/op/mo/${moId}` : '/op';
+  if (!key) return c.redirect(back);
+  const hdr = { Authorization: `Bearer ${key}`, Accept: 'application/json', 'Content-Type': 'application/json' };
+  try {
+    const me = operatorFor((await katanaGet<Operator>(key, '/operators?limit=250')).data, user.name);
+    if (!me) return c.redirect(withMsg(back, `“${user.name}” isn’t an operator in Katana yet. Ask the office to add you there.`, false));
+    const before = (await katanaGet<OpRow>(key, `/manufacturing_order_operation_rows?ids=${rowId}`)).data[0];
+    if (!before) return c.redirect(withMsg(back, 'That job no longer exists in Katana.', false));
+    if (before.assigned_operators.length)
+      return c.redirect(withMsg(back, `Already assigned to ${before.assigned_operators.map((o) => o.name).join(', ')}.`, false));
+    const res = await fetch(`https://api.katanamrp.com/v1/manufacturing_order_operation_rows/${rowId}`, {
+      method: 'PATCH',
+      headers: hdr,
+      body: JSON.stringify({ assigned_operators: [{ operator_id: me.id }] }),
+    });
+    if (!res.ok) throw new Error(`Katana answered ${res.status}.`);
+    const after = (await katanaGet<OpRow>(key, `/manufacturing_order_operation_rows?ids=${rowId}`)).data[0];
+    const ok = !!after?.assigned_operators.some((o) => o.operator_id === me.id);
+    await audit(c.env.DB, user.id, 'katana_operation', rowId, 'assign', { mo: before.manufacturing_order_id, operation: before.operation_name, operator: me.operator_name, verified: ok });
+    return c.redirect(ok ? withMsg(back, `${before.operation_name ?? 'Job'} is now assigned to you in Katana.`) : withMsg(back, 'Katana accepted the change but doesn’t show it yet. Check again in a minute.', false));
+  } catch (e) {
+    return c.redirect(withMsg(back, `Couldn't assign in Katana: ${(e as Error).message}`, false));
+  }
 });
 
 // ---------- One job: the recipe in kitchen units ----------
@@ -149,14 +315,20 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
   if (!key) return c.redirect('/op');
   let mo: MO;
   let rows: RecipeRow[];
+  let opRows: OpRow[] = [];
+  let operators: Operator[] = [];
   try {
     const res = await fetch(`https://api.katanamrp.com/v1/manufacturing_orders/${id}`, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } });
     if (!res.ok) throw new Error(res.status === 404 ? 'That make order no longer exists.' : `Katana answered ${res.status}.`);
     mo = (await res.json()) as MO;
     rows = (await katanaGet<RecipeRow>(key, `/manufacturing_order_recipe_rows?manufacturing_order_id=${id}&limit=250`)).data;
+    [opRows, operators] = await Promise.all([
+      katanaGet<OpRow>(key, `/manufacturing_order_operation_rows?manufacturing_order_id=${id}&limit=100`).then((r) => r.data),
+      katanaGet<Operator>(key, '/operators?limit=250').then((r) => r.data),
+    ]);
   } catch (e) {
     return c.html(
-      <OpShell title="Job" name={user.name}>
+      <OpShell title="Job" name={user.name} office={user.role !== 'operator'}>
         <a class="back" href="/op">
           ← All jobs
         </a>
@@ -164,6 +336,7 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
       </OpShell>,
     );
   }
+  const me = operatorFor(operators, user.name);
   const items = await itemsByVariant(c.env.DB, [mo.variant_id, ...rows.map((r) => r.variant_id)]);
   const product = items.get(mo.variant_id);
   const qty = Number(mo.planned_quantity) || 0; // Katana sends some numbers as strings
@@ -177,7 +350,7 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
   }
   const pu = product?.uom || 'pcs';
   return c.html(
-    <OpShell title={product?.name ?? 'Job'} name={user.name}>
+    <OpShell title={product?.name ?? 'Job'} name={user.name} office={user.role !== 'operator'}>
       <a class="back" href="/op">
         ← All jobs
       </a>
@@ -196,6 +369,40 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
           {statusPill(mo.status)}
         </div>
       </div>
+      <Flash msg={c.req.query('msg')} err={c.req.query('err')} />
+      <section class="card" style="overflow:hidden">
+        <div class="card-h">
+          <h2 style="flex:1">Jobs on this order</h2>
+        </div>
+        {opRows.length ? (
+          <table class="rtable">
+            <tbody>
+              {opRows
+                .sort((a, b) => a.rank - b.rank)
+                .map((r) => (
+                  <tr>
+                    <td style="font-size:16px">{r.operation_name ?? 'Job'}</td>
+                    <td>{opPill(r.status)}</td>
+                    <td>{r.assigned_operators.length ? r.assigned_operators.map((o) => o.name).join(', ') : <span class="muted">Not assigned</span>}</td>
+                    <td style="text-align:right">
+                      {!r.assigned_operators.length && r.status !== 'COMPLETED' && me && (
+                        <form method="post" action={`/op/op-row/${r.id}/assign`}>
+                          <input type="hidden" name="mo" value={String(mo.id)} />
+                          <button class="btn" type="submit" style="height:44px;font-size:15px">
+                            Assign to me
+                          </button>
+                        </form>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        ) : (
+          <p class="card-b muted">No jobs (operations) on this order in Katana.</p>
+        )}
+        {!me && <p class="card-b muted" style="border-top:1px solid var(--line)">“{user.name}” isn’t an operator in Katana, so “Assign to me” isn’t available.</p>}
+      </section>
       {mo.additional_info && <p class="card card-b" style="margin:0;white-space:pre-wrap">{mo.additional_info}</p>}
       <section class="card" style="overflow:hidden">
         <div class="card-h">

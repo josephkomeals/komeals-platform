@@ -308,6 +308,7 @@ itemRoutes.get('/:id{[0-9]+}', async (c) => {
         kosher={prod?.kosher ?? null}
         apiKey={c.env.KATANA_API_KEY}
         units={<UnitsSection db={c.env.DB} item={item} canEdit={canEdit} editing={edit === 'units'} check={c.req.query('check')} />}
+        editingUnits={edit === 'units'}
       />
     );
   }

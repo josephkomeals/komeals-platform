@@ -173,7 +173,7 @@ async function StockPanel(props: { apiKey: string | undefined; item: Item }) {
   );
 }
 
-export function InfoTab(props: { item: Item; kosher: string | null; apiKey: string | undefined; units: Child }) {
+export function InfoTab(props: { item: Item; kosher: string | null; apiKey: string | undefined; units: Child; editingUnits: boolean }) {
   const it = props.item;
   return (
     <>
@@ -224,6 +224,7 @@ export function InfoTab(props: { item: Item; kosher: string | null; apiKey: stri
             <dt>Last copied</dt>
             <dd>{fmtWhen(it.synced_at)}</dd>
           </dl>
+          {!props.editingUnits && <div style="margin-top:28px">{props.units}</div>}
         </div>
         <div style="display:flex;flex-direction:column;gap:16px">
           <div class="imgbox">Photos can be added here at a later step.</div>
@@ -232,7 +233,7 @@ export function InfoTab(props: { item: Item; kosher: string | null; apiKey: stri
           </div>
         </div>
       </div>
-      {props.units}
+      {props.editingUnits && props.units}
     </>
   );
 }
