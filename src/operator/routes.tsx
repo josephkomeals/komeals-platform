@@ -10,7 +10,7 @@ import { Flash, fmtNum, fmtWhen, withMsg } from '../modules/production/common';
 import { audit } from '../shared/auth';
 import { cachedKatana, dropKatanaCache, katanaGet } from '../modules/production/katana';
 import type { Item } from '../modules/production/items';
-import { loadUnits, type Unit } from '../modules/production/units';
+import { bestUnit, loadUnits, type Unit } from '../modules/production/units';
 
 export const operatorRoutes = new Hono<AppEnv>();
 
@@ -348,13 +348,13 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
   const items = await itemsByVariant(c.env.DB, [mo.variant_id, ...rows.map((r) => r.variant_id)]);
   const product = items.get(mo.variant_id);
   const qty = Number(mo.planned_quantity) || 0; // Katana sends some numbers as strings
-  const lines: { name: string; base: string; perUnit: number; total: number; units: Unit[]; notes: string | null }[] = [];
+  const lines: { name: string; base: string; perUnit: number; total: number; units: Unit[]; mode: string; notes: string | null }[] = [];
   for (const r of rows) {
     const it = items.get(r.variant_id);
     const base = it?.uom || '';
     const units = it ? (await loadUnits(c.env.DB, it)).filter((u) => u.show_operators || u.is_default).map((u) => ({ ...u, factor: Number(u.factor) || 1 })) : [];
     const per = Number(r.planned_quantity_per_unit) || 0;
-    lines.push({ name: it?.name ?? `Katana item ${r.variant_id}`, base, perUnit: per, total: per * qty, units, notes: r.notes });
+    lines.push({ name: it?.name ?? `Katana item ${r.variant_id}`, base, perUnit: per, total: per * qty, units, mode: it?.unit_mode ?? 'auto', notes: r.notes });
   }
   const pu = product?.uom || 'pcs';
   return c.html(
@@ -429,8 +429,10 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
             </thead>
             <tbody>
               {lines.map((l, i) => {
-                const def = l.units.find((u) => u.is_default) ?? l.units[0];
-                const f = def?.factor || 1;
+                const pu1 = bestUnit(l.perUnit, l.units, l.mode);
+                const tu = bestUnit(l.total, l.units, l.mode);
+                const fp = pu1?.factor || 1;
+                const ft = tu?.factor || 1;
                 return (
                   <tr data-row={String(i)} data-per={String(l.perUnit)} data-total={String(l.total)}>
                     <td>
@@ -439,7 +441,7 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
                     </td>
                     <td style="text-align:right">
                       <div class="amt" style="font-size:17px" data-per-out>
-                        {fmtAmt(l.perUnit / f)} {def?.name ?? l.base}
+                        {fmtAmt(l.perUnit / fp)} {pu1?.name ?? l.base}
                       </div>
                       <div class="small">
                         {fmtAmt(l.perUnit)} {l.base}
@@ -447,7 +449,7 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
                     </td>
                     <td style="text-align:right">
                       <div class="amt" data-total-out>
-                        {fmtAmt(l.total / f)} {def?.name ?? l.base}
+                        {fmtAmt(l.total / ft)} {tu?.name ?? l.base}
                       </div>
                       <div class="small">
                         {fmtAmt(l.total)} {l.base}
@@ -456,7 +458,7 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
                     <td>
                       <div class="ubtns">
                         {l.units.map((u) => (
-                          <button type="button" class={u === def ? 'on' : ''} data-f={String(u.factor)} data-u={u.name}>
+                          <button type="button" class={u === tu ? 'on' : ''} data-f={String(u.factor)} data-u={u.name}>
                             {u.name}
                           </button>
                         ))}

@@ -29,6 +29,7 @@ export type Item = {
   kind: string;
   purchase_uom: string | null;
   purchase_uom_rate: number | null;
+  unit_mode?: string | null; // 'auto' | 'fixed' (missing until database update 0009)
   synced_at: string;
 };
 type Task = { id?: number; name: string; resource_id: number | null; setup_min: number; minutes: number; per_qty: number };

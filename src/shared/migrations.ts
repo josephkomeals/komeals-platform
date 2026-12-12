@@ -10,6 +10,7 @@ import m0005 from '../../migrations/0005_kitchen_team_and_machines.sql';
 import m0006 from '../../migrations/0006_item_units.sql';
 import m0007 from '../../migrations/0007_item_nutrition.sql';
 import m0008 from '../../migrations/0008_katana_cache.sql';
+import m0009 from '../../migrations/0009_item_unit_mode.sql';
 
 export const MIGRATIONS: { name: string; sql: string }[] = [
   { name: '0001_foundation.sql', sql: m0001 },
@@ -20,6 +21,7 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   { name: '0006_item_units.sql', sql: m0006 },
   { name: '0007_item_nutrition.sql', sql: m0007 },
   { name: '0008_katana_cache.sql', sql: m0008 },
+  { name: '0009_item_unit_mode.sql', sql: m0009 },
 ];
 
 /** Split a migration file into statements: drop -- comments, split on ; at line ends. */

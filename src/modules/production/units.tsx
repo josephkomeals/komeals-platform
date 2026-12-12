@@ -50,6 +50,26 @@ export type Unit = {
 
 const baseOf = (it: Item) => it.uom || 'pcs';
 
+/**
+ * The unit to show an amount in (amount is in the Katana stock unit).
+ * auto: the biggest unit that gives a clean number from 1 up to 999 (whole, or a quarter: 10 kg → 1 case, 2.5 kg stays 2.5 kg);
+ * otherwise the default unit if that gives at least 1 (12.3 kg); otherwise a smaller unit that gives at least 1 (0.1 kg → 100 g);
+ * otherwise the smallest unit. fixed: always the default unit.
+ */
+export function bestUnit(amount: number, units: Unit[], mode: string | null | undefined): Unit | undefined {
+  const def = units.find((u) => u.is_default) ?? units[0];
+  if (mode === 'fixed' || units.length < 2 || !(amount > 0)) return def;
+  const bySize = [...units].sort((a, b) => b.factor - a.factor);
+  const q = (u: Unit) => amount / u.factor;
+  const clean = (x: number) => Math.abs(x * 4 - Math.round(x * 4)) < 0.02;
+  return (
+    bySize.find((u) => q(u) >= 1 - 1e-9 && q(u) < 1000 && clean(q(u))) ??
+    (def && q(def) >= 1 - 1e-9 ? def : undefined) ??
+    bySize.find((u) => q(u) >= 1 - 1e-9) ??
+    bySize[bySize.length - 1]
+  );
+}
+
 /** Units for an item: Katana's own two first (always present, values from Katana), then the saved ones. */
 export async function loadUnits(db: D1Database, it: Item): Promise<Unit[]> {
   const saved = (await db.prepare('SELECT * FROM item_units WHERE item_id = ? ORDER BY rank').bind(it.id).all<Unit>()).results;
@@ -95,6 +115,11 @@ export async function UnitsSection(props: { db: D1Database; item: Item; canEdit:
     <section class="card" style="overflow:hidden" id="units">
       <div class="card-h">
         <h2 style="flex:1">Units</h2>
+        {!props.editing && (
+          <span class="muted" style="font-size:12.5px">
+            Kitchen app: {it.unit_mode === 'fixed' ? 'always the default unit' : 'best-fit unit'}
+          </span>
+        )}
         {props.canEdit && !props.editing && (
           <a class="icon-btn" href={`/items/${it.id}?edit=units#units`} title="Edit units" aria-label="Edit units">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -235,6 +260,17 @@ function UnitsForm(props: { item: Item; base: string; units: Unit[]; missingStd:
           on a {dimOf(base) ?? base} item{Object.keys(otherDim).length ? ` (like ${Object.keys(otherDim).slice(0, 3).join(', ')})` : ''}, say what one weighs or holds once,
           for example 1 cup equals 200 g. That's this item's density.
         </p>
+        <fieldset style="border:0;padding:0;margin:0 0 12px;display:flex;flex-direction:column;gap:6px">
+          <legend class="muted" style="font-size:13px;margin-bottom:6px;padding:0">How the Kitchen app shows amounts</legend>
+          <label style="flex-direction:row;align-items:center;gap:6px;color:var(--ink)">
+            <input type="radio" name="unit_mode" value="auto" checked={props.item.unit_mode !== 'fixed'} style="height:auto" />
+            Best fit: picks the unit that reads best for each amount, from the units operators see (10 kg shows as 1 case when a case is 10 kg; 0.1 kg shows as 100 g)
+          </label>
+          <label style="flex-direction:row;align-items:center;gap:6px;color:var(--ink)">
+            <input type="radio" name="unit_mode" value="fixed" checked={props.item.unit_mode === 'fixed'} style="height:auto" />
+            Always the operator default unit
+          </label>
+        </fieldset>
         {props.missingStd.length > 0 && (
           <label style="flex-direction:row;align-items:center;gap:6px;margin-bottom:12px">
             <input type="checkbox" name="add_std" value="1" style="height:auto" />
@@ -313,7 +349,10 @@ unitRoutes.post('/:id{[0-9]+}/units', async (c) => {
   if (!out.some((u) => u.is_default)) out[0].is_default = 1;
 
   const db = c.env.DB;
+  const mode = s('unit_mode') === 'fixed' ? 'fixed' : 'auto';
+  const hasMode = it.unit_mode !== undefined; // column exists once database update 0009 is applied
   await db.batch([
+    ...(hasMode ? [db.prepare('UPDATE items SET unit_mode = ? WHERE id = ?').bind(mode, id)] : []),
     db.prepare('DELETE FROM item_units WHERE item_id = ?').bind(id),
     ...out.map((u, i) =>
       db
@@ -324,6 +363,6 @@ unitRoutes.post('/:id{[0-9]+}/units', async (c) => {
     ),
   ]);
   const slim = (us: Unit[]) => us.map(({ name, eq_qty, eq_unit, factor, show_operators, is_default }) => ({ name, eq_qty, eq_unit, factor, show_operators, is_default }));
-  await audit(db, c.get('user')!.id, 'item_units', id, 'update', { item: it.name, before: slim(before), after: slim(out) });
+  await audit(db, c.get('user')!.id, 'item_units', id, 'update', { item: it.name, before: slim(before), after: slim(out), ...(hasMode && mode !== it.unit_mode ? { kitchen_units: { before: it.unit_mode, after: mode } } : {}) });
   return c.redirect(withMsg(`/items/${id}`, 'Units saved.') + '#units');
 });
