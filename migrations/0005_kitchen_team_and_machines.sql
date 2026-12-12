@@ -3,7 +3,7 @@
 
 INSERT OR IGNORE INTO prod_resources (name, kind, machine_type, kosher, hours_per_day, days, auto_book) VALUES
   ('Jorgina', 'person', NULL, NULL, 9, '12345', 1),
-  ('Pind',    'person', NULL, NULL, 9, '12345', 1),
+  ('Ping',    'person', NULL, NULL, 9, '12345', 1),
   ('Ali',     'person', NULL, NULL, 9, '12345', 1),
   ('Venacio', 'person', NULL, NULL, 9, '12345', 1),
   ('Yosef',   'person', NULL, NULL, 9, '12345', 1),
