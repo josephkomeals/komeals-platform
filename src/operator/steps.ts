@@ -1,0 +1,279 @@
+// Kitchen app: Start / Pause / Done on a make order step, and "Done as recipe" to close the whole order.
+// Agreed with Joseph on 12 Dec 2026. What each button writes to Katana:
+//   Start          step status In progress (and assign the operator if nobody is assigned). No stock change.
+//   Pause          step status Paused, actual time = time worked so far. No stock change.
+//   Done           step status Completed, actual time = time worked, completed by = operator. No stock change.
+//   Done as recipe Done on the last open step, then the make order status Done: Katana adds the planned quantity
+//                  to stock and uses the ingredients as the recipe says. Only offered when every other step is done.
+// Our own clock (op_step_time) is the record of who worked when; every press goes in the audit log.
+
+import { Hono } from 'hono';
+import type { AppEnv, User } from '../shared/types';
+import { withMsg } from '../modules/production/common';
+import { audit } from '../shared/auth';
+import { dropKatanaCache, katanaGet } from '../modules/production/katana';
+
+const BASE = 'https://api.katanamrp.com/v1';
+
+export type StepRow = {
+  id: number;
+  manufacturing_order_id: number;
+  operation_name: string | null;
+  status: string;
+  rank: number;
+  total_actual_time: string | number | null;
+  assigned_operators: { operator_id: number; name: string }[];
+  completed_by_operators?: { operator_id: number; name: string }[];
+};
+type Operator = { id: number; operator_name: string };
+
+export type StepTime = {
+  id: number;
+  katana_row_id: number;
+  katana_mo_id: number;
+  user_id: number;
+  operator_name: string;
+  started_at: string;
+  ended_at: string | null;
+  base_seconds: number;
+};
+
+/** A change to one Katana record. Throws with Katana's own explanation when it refuses. */
+async function katanaPatch(key: string, path: string, body: unknown) {
+  const res = await fetch(`${BASE}${path}`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (res.ok) return;
+  if (res.status === 429) throw new Error('Katana is busy (too many requests this minute). Wait a minute and try again.');
+  let why = '';
+  try {
+    const j = (await res.json()) as { message?: string; details?: { message?: string }[] };
+    why = [j.message, ...(j.details ?? []).map((d) => d.message)].filter(Boolean).join(' ');
+  } catch {
+    /* no body */
+  }
+  throw new Error(`Katana answered ${res.status}${why ? `: ${why}` : '.'}`);
+}
+
+const readRow = async (key: string, id: string | number) => (await katanaGet<StepRow>(key, `/manufacturing_order_operation_rows?ids=${id}`)).data[0];
+
+/** The Katana operator for this app user: matched by full name, then first name. */
+function operatorFor(ops: Operator[], userName: string) {
+  const full = userName.trim().toLowerCase();
+  const first = full.split(/\s+/)[0];
+  return ops.find((o) => o.operator_name.trim().toLowerCase() === full) ?? ops.find((o) => o.operator_name.trim().toLowerCase() === first) ?? null;
+}
+
+/** All clock rows for one make order (empty if the database update isn't applied yet). */
+export async function stepTimesForMo(db: D1Database, moId: number | string): Promise<StepTime[] | null> {
+  try {
+    return (await db.prepare('SELECT * FROM op_step_time WHERE katana_mo_id = ? ORDER BY started_at').bind(Number(moId)).all<StepTime>()).results;
+  } catch {
+    return null;
+  }
+}
+
+/** Seconds worked on a step: Katana's time before our first stretch, plus every stretch (open ones up to now). */
+export function workedSeconds(times: StepTime[], rowId: number, now = Date.now()) {
+  const mine = times.filter((t) => t.katana_row_id === rowId);
+  if (!mine.length) return 0;
+  const base = Number(mine[0].base_seconds) || 0;
+  return base + mine.reduce((s, t) => s + Math.max(0, ((t.ended_at ? Date.parse(t.ended_at) : now) - Date.parse(t.started_at)) / 1000), 0);
+}
+
+export const fmtDuration = (sec: number) => {
+  const m = Math.round(sec / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+};
+
+export const stepRoutes = new Hono<AppEnv>();
+
+type Ctx = { user: User; key: string; db: D1Database; rowId: string; back: string };
+
+async function setup(c: { get: (k: 'user') => User | undefined; env: AppEnv['Bindings']; req: { param: (k: string) => string; parseBody: () => Promise<Record<string, unknown>> } }): Promise<Ctx | string> {
+  const user = c.get('user')!;
+  const key = c.env.KATANA_API_KEY;
+  const rowId = c.req.param('id');
+  const moId = String((await c.req.parseBody())['mo'] ?? '');
+  const back = /^[0-9]+$/.test(moId) ? `/op/mo/${moId}` : '/op';
+  if (!key) return withMsg(back, 'This app can’t reach Katana yet.', false);
+  return { user, key, db: c.env.DB, rowId, back };
+}
+
+/** Close the open stretches on a step (all of them, or one person's), stamped now. */
+async function closeStretches(db: D1Database, rowId: number, reason: 'pause' | 'done' | 'close', userId?: number) {
+  const now = new Date().toISOString();
+  if (userId == null) await db.prepare('UPDATE op_step_time SET ended_at = ?, end_reason = ? WHERE katana_row_id = ? AND ended_at IS NULL').bind(now, reason, rowId).run();
+  else await db.prepare('UPDATE op_step_time SET ended_at = ?, end_reason = ? WHERE katana_row_id = ? AND user_id = ? AND ended_at IS NULL').bind(now, reason, rowId, userId).run();
+}
+
+const canFinish = (user: User, row: StepRow, me: Operator | null, times: StepTime[]) =>
+  user.role !== 'operator' ||
+  times.some((t) => t.katana_row_id === row.id && t.user_id === user.id) ||
+  (!!me && row.assigned_operators.some((o) => o.operator_id === me.id));
+
+// ---------- Start ----------
+
+stepRoutes.post('/step/:id{[0-9]+}/start', async (c) => {
+  const s = await setup(c);
+  if (typeof s === 'string') return c.redirect(s);
+  const { user, key, db, rowId, back } = s;
+  try {
+    const me = operatorFor((await katanaGet<Operator>(key, '/operators?limit=250')).data, user.name);
+    if (!me) return c.redirect(withMsg(back, `“${user.name}” isn’t an operator in Katana yet. Ask the office to add you there.`, false));
+    const row = await readRow(key, rowId);
+    if (!row) return c.redirect(withMsg(back, 'That job no longer exists in Katana.', false));
+    if (row.status === 'COMPLETED') return c.redirect(withMsg(back, `${row.operation_name ?? 'This job'} is already done.`, false));
+    if (row.status === 'BLOCKED') return c.redirect(withMsg(back, `${row.operation_name ?? 'This job'} is blocked in Katana, so it can’t start yet.`, false));
+    const others = row.assigned_operators.filter((o) => o.operator_id !== me.id);
+    if (row.assigned_operators.length && others.length === row.assigned_operators.length)
+      return c.redirect(withMsg(back, `This job is assigned to ${others.map((o) => o.name).join(', ')}.`, false));
+    let running: StepTime | null;
+    try {
+      running = await db.prepare('SELECT * FROM op_step_time WHERE user_id = ? AND ended_at IS NULL').bind(user.id).first<StepTime>();
+    } catch {
+      return c.redirect(withMsg(back, 'The office needs to apply the latest database update (Settings → Database) before jobs can be started.', false));
+    }
+    if (running && running.katana_row_id === row.id) return c.redirect(withMsg(back, 'You’ve already started this job.'));
+    if (running) return c.redirect(withMsg(back, 'You already have a job running. Pause or finish it first.', false));
+
+    const earlier = await db.prepare('SELECT COUNT(*) AS n FROM op_step_time WHERE katana_row_id = ?').bind(row.id).first<{ n: number }>();
+    const base = earlier?.n ? 0 : Math.round(Number(row.total_actual_time) || 0);
+    await db
+      .prepare('INSERT INTO op_step_time (katana_row_id, katana_mo_id, operation_name, user_id, operator_name, started_at, base_seconds) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(row.id, row.manufacturing_order_id, row.operation_name, user.id, me.operator_name, new Date().toISOString(), base)
+      .run();
+
+    const body: Record<string, unknown> = {};
+    if (row.status !== 'IN_PROGRESS') body.status = 'IN_PROGRESS';
+    if (!row.assigned_operators.length) body.assigned_operators = [{ operator_id: me.id }];
+    let ok = true;
+    if (Object.keys(body).length) {
+      await katanaPatch(key, `/manufacturing_order_operation_rows/${row.id}`, body);
+      const after = await readRow(key, row.id);
+      ok = after?.status === 'IN_PROGRESS';
+    }
+    await dropKatanaCache(db, 'op_jobs');
+    await audit(db, user.id, 'katana_operation', row.id, 'start', { mo: row.manufacturing_order_id, operation: row.operation_name, operator: me.operator_name, katana: body, verified: ok });
+    return c.redirect(ok ? withMsg(back, `${row.operation_name ?? 'Job'} started. The clock is running.`) : withMsg(back, 'Started here, but Katana doesn’t show it as in progress yet. Check again in a minute.', false));
+  } catch (e) {
+    return c.redirect(withMsg(back, `Couldn't start in Katana: ${(e as Error).message}`, false));
+  }
+});
+
+// ---------- Pause ----------
+
+stepRoutes.post('/step/:id{[0-9]+}/pause', async (c) => {
+  const s = await setup(c);
+  if (typeof s === 'string') return c.redirect(s);
+  const { user, key, db, rowId, back } = s;
+  try {
+    const me = operatorFor((await katanaGet<Operator>(key, '/operators?limit=250')).data, user.name);
+    const row = await readRow(key, rowId);
+    if (!row) return c.redirect(withMsg(back, 'That job no longer exists in Katana.', false));
+    const times = (await stepTimesForMo(db, row.manufacturing_order_id)) ?? [];
+    if (!canFinish(user, row, me, times)) return c.redirect(withMsg(back, 'Only the person working on this job, or the office, can pause it.', false));
+    // An operator pauses their own clock; an office user pauses everyone's on this step.
+    await closeStretches(db, row.id, 'pause', user.role === 'operator' ? user.id : undefined);
+    const stillOpen = (await stepTimesForMo(db, row.manufacturing_order_id))!.filter((t) => t.katana_row_id === row.id && !t.ended_at);
+    const secs = Math.round(workedSeconds((await stepTimesForMo(db, row.manufacturing_order_id))!, row.id));
+    const body: Record<string, unknown> = { total_actual_time: secs };
+    if (!stillOpen.length && row.status !== 'COMPLETED') body.status = 'PAUSED';
+    await katanaPatch(key, `/manufacturing_order_operation_rows/${row.id}`, body);
+    const after = await readRow(key, row.id);
+    const ok = !!after && (body.status ? after.status === 'PAUSED' : true) && Math.abs(Number(after.total_actual_time) - secs) < 2;
+    await dropKatanaCache(db, 'op_jobs');
+    await audit(db, user.id, 'katana_operation', row.id, 'pause', { mo: row.manufacturing_order_id, operation: row.operation_name, katana: body, verified: ok });
+    return c.redirect(
+      ok
+        ? withMsg(back, `${row.operation_name ?? 'Job'} paused after ${fmtDuration(secs)}.${stillOpen.length ? ' Someone else is still working on it.' : ''}`)
+        : withMsg(back, 'Paused here, but Katana doesn’t show it yet. Check again in a minute.', false),
+    );
+  } catch (e) {
+    return c.redirect(withMsg(back, `Couldn't pause in Katana: ${(e as Error).message}`, false));
+  }
+});
+
+// ---------- Done (one step), and Done as recipe (last step + close the order) ----------
+
+async function finishStep(db: D1Database, key: string, user: User, me: Operator | null, row: StepRow, reason: 'done' | 'close') {
+  await closeStretches(db, row.id, reason);
+  const times = (await stepTimesForMo(db, row.manufacturing_order_id)) ?? [];
+  const secs = Math.round(workedSeconds(times, row.id));
+  const names = [...new Set(times.filter((t) => t.katana_row_id === row.id).map((t) => t.operator_name))];
+  const completedBy = names.length ? names.map((name) => ({ name })) : me ? [{ operator_id: me.id }] : [];
+  const body: Record<string, unknown> = { status: 'COMPLETED' };
+  if (times.some((t) => t.katana_row_id === row.id)) body.total_actual_time = secs; // only our clock's time; never invent one
+  if (completedBy.length) body.completed_by_operators = completedBy;
+  await katanaPatch(key, `/manufacturing_order_operation_rows/${row.id}`, body);
+  let after = await readRow(key, row.id);
+  if (after && body.total_actual_time != null && Math.abs(Number(after.total_actual_time) - secs) >= 2) {
+    // Katana can set its own time when a step completes; put the real time back.
+    await katanaPatch(key, `/manufacturing_order_operation_rows/${row.id}`, { total_actual_time: secs });
+    after = await readRow(key, row.id);
+  }
+  const ok = after?.status === 'COMPLETED' && (body.total_actual_time == null || Math.abs(Number(after.total_actual_time) - secs) < 2);
+  return { ok, secs, body };
+}
+
+stepRoutes.post('/step/:id{[0-9]+}/done', async (c) => {
+  const s = await setup(c);
+  if (typeof s === 'string') return c.redirect(s);
+  const { user, key, db, rowId, back } = s;
+  try {
+    const me = operatorFor((await katanaGet<Operator>(key, '/operators?limit=250')).data, user.name);
+    const row = await readRow(key, rowId);
+    if (!row) return c.redirect(withMsg(back, 'That job no longer exists in Katana.', false));
+    if (row.status === 'COMPLETED') return c.redirect(withMsg(back, `${row.operation_name ?? 'This job'} is already done.`));
+    const times = (await stepTimesForMo(db, row.manufacturing_order_id)) ?? [];
+    if (!canFinish(user, row, me, times)) return c.redirect(withMsg(back, 'Only the person working on this job, or the office, can finish it.', false));
+    const r = await finishStep(db, key, user, me, row, 'done');
+    await dropKatanaCache(db, 'op_jobs');
+    await audit(db, user.id, 'katana_operation', row.id, 'done', { mo: row.manufacturing_order_id, operation: row.operation_name, katana: r.body, verified: r.ok });
+    return c.redirect(r.ok ? withMsg(back, `${row.operation_name ?? 'Job'} done (${fmtDuration(r.secs)}).`) : withMsg(back, 'Marked done here, but Katana doesn’t show it yet. Check again in a minute.', false));
+  } catch (e) {
+    return c.redirect(withMsg(back, `Couldn't finish in Katana: ${(e as Error).message}`, false));
+  }
+});
+
+stepRoutes.post('/step/:id{[0-9]+}/close', async (c) => {
+  const s = await setup(c);
+  if (typeof s === 'string') return c.redirect(s);
+  const { user, key, db, rowId, back } = s;
+  try {
+    const me = operatorFor((await katanaGet<Operator>(key, '/operators?limit=250')).data, user.name);
+    const row = await readRow(key, rowId);
+    if (!row) return c.redirect(withMsg(back, 'That job no longer exists in Katana.', false));
+    const moId = row.manufacturing_order_id;
+    const all = (await katanaGet<StepRow>(key, `/manufacturing_order_operation_rows?manufacturing_order_id=${moId}&limit=100`)).data;
+    const open = all.filter((r) => r.id !== row.id && r.status !== 'COMPLETED');
+    if (open.length) return c.redirect(withMsg(back, `Finish ${open.map((r) => r.operation_name ?? 'the other jobs').join(', ')} first.`, false));
+    const moRes = await fetch(`${BASE}/manufacturing_orders/${moId}`, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } });
+    if (!moRes.ok) throw new Error(`Katana answered ${moRes.status}.`);
+    const mo = (await moRes.json()) as { status: string; order_no: string };
+    if (mo.status === 'DONE') return c.redirect(withMsg(back, `${mo.order_no} is already done.`));
+    const times = (await stepTimesForMo(db, moId)) ?? [];
+    if (!canFinish(user, row, me, times)) return c.redirect(withMsg(back, 'Only the person working on this job, or the office, can finish it.', false));
+
+    let step = { ok: true, secs: 0, body: {} as Record<string, unknown> };
+    if (row.status !== 'COMPLETED') step = await finishStep(db, key, user, me, row, 'close');
+    if (!step.ok) {
+      await audit(db, user.id, 'katana_operation', row.id, 'done', { mo: moId, operation: row.operation_name, katana: step.body, verified: false });
+      return c.redirect(withMsg(back, 'The last job didn’t show as done in Katana, so the order wasn’t closed. Check again in a minute.', false));
+    }
+    await katanaPatch(key, `/manufacturing_orders/${moId}`, { status: 'DONE' });
+    const after = await fetch(`${BASE}/manufacturing_orders/${moId}`, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } });
+    const ok = after.ok && ((await after.json()) as { status: string }).status === 'DONE';
+    await dropKatanaCache(db, 'op_jobs');
+    await audit(db, user.id, 'katana_make_order', moId, 'done_as_recipe', { order_no: mo.order_no, last_step: row.operation_name, step: step.body, verified: ok });
+    return c.redirect(
+      ok
+        ? withMsg('/op', `${mo.order_no} is done. Katana has added it to stock and used the ingredients as the recipe says.`)
+        : withMsg(back, 'Katana accepted it but doesn’t show the order as done yet. Check again in a minute.', false),
+    );
+  } catch (e) {
+    return c.redirect(withMsg(back, `Couldn't close the order in Katana: ${(e as Error).message}`, false));
+  }
+});

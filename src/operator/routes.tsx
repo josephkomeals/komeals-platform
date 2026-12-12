@@ -1,6 +1,6 @@
 // Operator app: a separate, tablet-first app for the kitchen floor. Own look (no office sidebar), big touch targets.
 // Lives in this repo and shares the database and PIN login. Reads make orders from Katana and units from this platform.
-// Reference design: design/operator-app/Operator.dc.html. This first step is read-only: no writes to Katana yet.
+// Reference design: design/operator-app/Operator.dc.html. Writes to Katana: Assign to me (below) and Start / Pause / Done (steps.ts).
 
 import { Hono } from 'hono';
 import type { Child } from 'hono/jsx';
@@ -11,8 +11,10 @@ import { audit } from '../shared/auth';
 import { addDays, allPages, cachedKatana, dropKatanaCache, katanaGet, londonDay } from '../modules/production/katana';
 import type { Item } from '../modules/production/items';
 import { bestUnit, loadUnits, withSmallMetric, type Unit } from '../modules/production/units';
+import { fmtDuration, stepRoutes, stepTimesForMo, workedSeconds } from './steps';
 
 export const operatorRoutes = new Hono<AppEnv>();
+operatorRoutes.route('/', stepRoutes);
 
 type MO = {
   id: number;
@@ -44,6 +46,10 @@ const css = `
 .seg{display:flex;gap:0;border:1px solid var(--field);border-radius:8px;overflow:hidden;width:max-content;max-width:100%}
 .seg a{padding:12px 18px;font-size:15px;color:var(--ink);text-decoration:none;border-right:1px solid var(--field)}.seg a:last-child{border-right:0}
 .seg a.on{background:var(--blue);color:#fff}.seg a:hover{text-decoration:none}
+.stepbtns{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.stepbtns form{margin:0}.stepbtns .btn{height:48px;font-size:16px;min-width:96px}
+.btn.go{background:#2e7d32;border-color:#2e7d32;color:#fff}.btn.warn{background:#fff;border-color:#e08a00;color:#a35f00}
+.clock{font-size:13px;color:var(--muted);margin-top:4px}.clock b{color:var(--ink);font-weight:500}
 `;
 
 function OpShell(props: { title: string; name: string; office?: boolean; children: Child }) {
@@ -98,6 +104,7 @@ type OpRow = {
   status: string;
   rank: number;
   assigned_operators: { operator_id: number; name: string }[];
+  total_actual_time?: string | number | null;
 };
 type Operator = { id: number; operator_name: string };
 
@@ -327,6 +334,9 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
     );
   }
   const me = operatorFor(operators, user.name);
+  const times = await stepTimesForMo(c.env.DB, mo.id);
+  const openSteps = opRows.filter((r) => r.status !== 'COMPLETED');
+  const lastOpen = mo.status !== 'DONE' && openSteps.length === 1 ? openSteps[0].id : null;
   const items = await itemsByVariant(c.env.DB, [mo.variant_id, ...rows.map((r) => r.variant_id)]);
   const product = items.get(mo.variant_id);
   const qty = Number(mo.planned_quantity) || 0; // Katana sends some numbers as strings
@@ -369,29 +379,79 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
             <tbody>
               {opRows
                 .sort((a, b) => a.rank - b.rank)
-                .map((r) => (
+                .map((r) => {
+                  const mine = (times ?? []).filter((t) => t.katana_row_id === r.id);
+                  const running = mine.filter((t) => !t.ended_at);
+                  const myRun = running.find((t) => t.user_id === user.id);
+                  const secs = mine.length ? workedSeconds(mine, r.id) : Number(r.total_actual_time) || 0;
+                  const assignedToMe = !!me && r.assigned_operators.some((o) => o.operator_id === me.id);
+                  const canStart = !!me && times !== null && r.status !== 'COMPLETED' && r.status !== 'BLOCKED' && !myRun && (assignedToMe || !r.assigned_operators.length);
+                  const canFinish = r.status !== 'COMPLETED' && (user.role !== 'operator' || mine.some((t) => t.user_id === user.id) || assignedToMe);
+                  const post = (act: string, label: string, cls: string, confirm?: string) => (
+                    <form method="post" action={`/op/step/${r.id}/${act}`} onsubmit={confirm ? `return confirm(${JSON.stringify(confirm)})` : undefined}>
+                      <input type="hidden" name="mo" value={String(mo.id)} />
+                      <button class={`btn ${cls}`} type="submit">
+                        {label}
+                      </button>
+                    </form>
+                  );
+                  return (
                   <tr>
-                    <td style="font-size:16px">{r.operation_name ?? 'Job'}</td>
+                    <td style="font-size:16px">
+                      {r.operation_name ?? 'Job'}
+                      {(secs > 0 || running.length > 0) && (
+                        <div class="clock" data-run={running.length ? String(running.length) : undefined} data-secs={String(Math.round(secs))}>
+                          <b data-clock>{fmtDuration(secs)}</b> worked
+                          {running.length ? ` · running now (${running.map((t) => t.operator_name).join(', ')})` : ''}
+                        </div>
+                      )}
+                    </td>
                     <td>{opPill(r.status)}</td>
                     <td>{r.assigned_operators.length ? r.assigned_operators.map((o) => o.name).join(', ') : <span class="muted">Not assigned</span>}</td>
                     <td style="text-align:right">
-                      {!r.assigned_operators.length && r.status !== 'COMPLETED' && me && (
-                        <form method="post" action={`/op/op-row/${r.id}/assign`}>
-                          <input type="hidden" name="mo" value={String(mo.id)} />
-                          <button class="btn" type="submit" style="height:44px;font-size:15px">
-                            Assign to me
-                          </button>
-                        </form>
-                      )}
+                      <div class="stepbtns">
+                        {!r.assigned_operators.length && r.status !== 'COMPLETED' && me && (
+                          <form method="post" action={`/op/op-row/${r.id}/assign`}>
+                            <input type="hidden" name="mo" value={String(mo.id)} />
+                            <button class="btn ghost" type="submit">
+                              Assign to me
+                            </button>
+                          </form>
+                        )}
+                        {canStart && post('start', r.status === 'PAUSED' || secs > 0 ? 'Resume' : 'Start', 'go')}
+                        {canFinish && (myRun || (user.role !== 'operator' && running.length > 0)) && post('pause', 'Pause', 'warn')}
+                        {canFinish && r.id !== lastOpen && (r.status === 'IN_PROGRESS' || r.status === 'PAUSED' || myRun) && post('done', 'Done', '')}
+                        {canFinish &&
+                          r.id === lastOpen &&
+                          (r.status === 'IN_PROGRESS' || r.status === 'PAUSED' || myRun) &&
+                          post(
+                            'close',
+                            'Done as recipe',
+                            '',
+                            `Close ${mo.order_no}? Katana will add ${fmtNum(qty, 2)} ${product?.uom ?? ''} to stock and use the ingredients exactly as the recipe says.`,
+                          )}
+                      </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
             </tbody>
           </table>
         ) : (
           <p class="card-b muted">No jobs (operations) on this order in Katana.</p>
         )}
-        {!me && <p class="card-b muted" style="border-top:1px solid var(--line)">“{user.name}” isn’t an operator in Katana, so “Assign to me” isn’t available.</p>}
+        {!me && <p class="card-b muted" style="border-top:1px solid var(--line)">“{user.name}” isn’t an operator in Katana, so you can’t start or be assigned jobs.</p>}
+        {times === null && (
+          <p class="card-b muted" style="border-top:1px solid var(--line)">
+            Start / Pause / Done appear once the office applies the latest database update (Settings → Database).
+          </p>
+        )}
+        {lastOpen && (
+          <p class="card-b muted" style="border-top:1px solid var(--line)">
+            “Done as recipe” finishes the last job and closes the order in Katana: it adds the full planned quantity to stock and uses the ingredients as
+            the recipe says.
+          </p>
+        )}
       </section>
       {mo.additional_info && <p class="card card-b" style="margin:0;white-space:pre-wrap">{mo.additional_info}</p>}
       <section class="card" style="overflow:hidden">
@@ -455,10 +515,11 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
           <p class="card-b muted">This make order has no recipe rows in Katana.</p>
         )}
       </section>
-      <p class="muted">Next step: start and pause the job, and close it in Katana with "Done as recipe".</p>
       <script
         dangerouslySetInnerHTML={{
           __html: `
+document.querySelectorAll('[data-run]').forEach(el=>{const s0=Number(el.dataset.secs)||0,n=Number(el.dataset.run)||1,t0=Date.now(),b=el.querySelector('[data-clock]');
+  const tick=()=>{const m=Math.round((s0+n*(Date.now()-t0)/1000)/60);b.textContent=m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min'};setInterval(tick,30000)});
 const fmt=n=>{const a=Math.abs(n);return a>=10?n.toLocaleString('en-GB',{maximumFractionDigits:1}):a>=1?n.toLocaleString('en-GB',{maximumFractionDigits:2}):String(Number(n.toPrecision(3)))};
 document.querySelectorAll('tr[data-row]').forEach(tr=>{tr.querySelectorAll('.ubtns button').forEach(b=>b.addEventListener('click',()=>{
   const f=Number(b.dataset.f)||1,u=b.dataset.u;
