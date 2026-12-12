@@ -232,16 +232,16 @@ export function InfoTab(props: { item: Item; kosher: string | null; apiKey: stri
 
 const MOVE_TYPES: { key: string; label: string; types: string[] }[] = [
   { key: '', label: 'All transactions', types: [] },
-  { key: 'mo', label: 'Made (make orders)', types: ['ManufacturingOrder'] },
-  { key: 'used', label: 'Used in make orders', types: ['ManufacturingOrderRecipeRow'] },
+  { key: 'mo', label: 'Made (make orders)', types: ['Production'] },
+  { key: 'used', label: 'Used in make orders', types: ['ProductionIngredient'] },
   { key: 'so', label: 'Sales orders', types: ['SalesOrderRow'] },
   { key: 'po', label: 'Purchase orders', types: ['PurchaseOrderRow'] },
   { key: 'adj', label: 'Stock adjustments', types: ['StockAdjustmentRow'] },
   { key: 'tr', label: 'Stock transfers', types: ['StockTransferRow'] },
 ];
 const MOVE_LABEL: Record<string, string> = {
-  ManufacturingOrder: 'Made',
-  ManufacturingOrderRecipeRow: 'Used in make order',
+  Production: 'Made (make order)',
+  ProductionIngredient: 'Used in make order',
   SalesOrderRow: 'Sales order',
   PurchaseOrderRow: 'Purchase order',
   PurchaseOrderRecipeRow: 'Outsourced PO',
