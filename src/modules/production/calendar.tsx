@@ -25,6 +25,8 @@ type KOp = {
   operation_name: string | null;
   status: string;
   planned_time_per_unit: string | number | null;
+  type: string | null; // 'fixed' = time per order; 'process' / 'perUnit' = time per unit made
+  total_remaining_time: string | number | null; // seconds still to do
   assigned_operators: { name: string }[];
 };
 
@@ -108,7 +110,10 @@ calendarRoutes.get('/', async (c) => {
                 mo: r.manufacturing_order_id,
                 name: r.operation_name ?? 'Other',
                 status: r.status,
-                secs: (Number(r.planned_time_per_unit) || 0) * (qty.get(r.manufacturing_order_id) ?? 0),
+                secs:
+                  r.total_remaining_time != null
+                    ? Number(r.total_remaining_time) || 0
+                    : (Number(r.planned_time_per_unit) || 0) * (r.type === 'fixed' ? 1 : qty.get(r.manufacturing_order_id) ?? 0),
                 who: r.assigned_operators.map((o) => o.name),
               });
         return { mos: all, ops: rows };
