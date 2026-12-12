@@ -51,7 +51,7 @@ function OpShell(props: { title: string; name: string; children: Child }) {
         <span class="grow" />
         <span>{props.name}</span>
         <form method="post" action="/logout">
-          <button class="btn ghost small" type="submit" style="background:transparent;border-color:#4b5272">
+          <button class="btn ghost small" type="submit" style="background:transparent;border-color:#4b5272;color:#fff">
             Log out
           </button>
         </form>
