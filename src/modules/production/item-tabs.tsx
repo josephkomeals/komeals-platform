@@ -46,7 +46,8 @@ export async function ItemListPane(props: { db: D1Database; current: Item; q: st
     <aside class="ilist" aria-label="Items">
       <div class="ilist-h">
         <form method="get" action={`/items/${props.current.id}`}>
-          <select name="kind" aria-label="Which items" onchange="this.form.submit()">
+          {props.q && <input type="hidden" name="q" value={props.q} />}
+          <select name="kind" class="title-select" aria-label="Which items" onchange="this.form.submit()">
             <option value="">All items</option>
             <option value="product" selected={props.kind === 'product'}>
               Products
@@ -55,6 +56,9 @@ export async function ItemListPane(props: { db: D1Database; current: Item; q: st
               Ingredients
             </option>
           </select>
+        </form>
+        <form method="get" action={`/items/${props.current.id}`}>
+          {props.kind && <input type="hidden" name="kind" value={props.kind} />}
           <input name="q" value={props.q} placeholder="Search" aria-label="Search items" />
         </form>
       </div>
@@ -64,7 +68,7 @@ export async function ItemListPane(props: { db: D1Database; current: Item; q: st
             <div class="n">{r.name}</div>
             <div class="s">
               <span>SKU: {r.sku ?? 'none'}</span>
-              <span>{r.kind === 'material' ? 'Ingredient' : 'Product'}</span>
+              <span class="t">{r.kind === 'material' ? 'Ingredient' : 'Product'}</span>
             </div>
           </a>
         ))}
@@ -93,11 +97,15 @@ export function ItemHeader(props: { item: Item; tab: Tab; kosher: string | null;
         {props.kosher && <KosherPill k={props.kosher} />}
         {props.editHref && (
           <a class="icon-btn" href={props.editHref} title="Edit" aria-label="Edit">
-            ✎
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" />
+            </svg>
           </a>
         )}
-        <a class="icon-btn" href={`/items${props.listQuery ? '?' + props.listQuery : ''}`} title="Close" aria-label="Back to all items">
-          ✕
+        <a href={`/items${props.listQuery ? '?' + props.listQuery : ''}`} title="Close" aria-label="Back to all items" class="icon-btn plain">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
         </a>
       </div>
       <nav class="tabs" aria-label="Item sections">

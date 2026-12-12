@@ -81,97 +81,87 @@ itemRoutes.get('/', async (c) => {
   ).first<{ n: number; last: string | null; with_prod: number }>();
   const canEdit = user.role !== 'operator';
 
+  const title = kind === 'product' ? 'Products' : kind === 'material' ? 'Ingredients and materials' : 'All items';
   return c.html(
-    <Shell title="Items" path="/items" user={user} env={c.env.APP_ENV}>
-      <div>
-        <h1>Items</h1>
-        <p class="sub">
-          Copied from Katana. Open an item to add its units and production info: who does each task, which machine, and how long.
-        </p>
-      </div>
-      <Flash msg={c.req.query('msg')} err={c.req.query('err')} />
-      <div class="tiles">
-        <div class="card tile">
-          <div class="k">Items from Katana</div>
-          <div class="v">{stats?.n ?? 0}</div>
-        </div>
-        <div class="card tile">
-          <div class="k">With production info</div>
-          <div class="v">{stats?.with_prod ?? 0}</div>
-        </div>
-        <div class="card tile">
-          <div class="k">Last copied from Katana</div>
-          <div class="v" style="font-size:16px">{stats?.last ? fmtWhen(stats.last) : <span class="pill orange">Never</span>}</div>
-        </div>
-      </div>
-      <section class="card" style="overflow:hidden">
-        <div class="card-h" style="flex-wrap:wrap">
-          <form class="row" method="get" action="/items" style="flex:1">
-            <input name="q" value={q} placeholder="Search name or SKU" style="width:260px" />
-            <select name="kind">
-              <option value="">All items</option>
-              <option value="product" selected={kind === 'product'}>
-                Products
-              </option>
-              <option value="material" selected={kind === 'material'}>
-                Ingredients and materials
-              </option>
-            </select>
-            <button class="btn ghost small" type="submit">
-              Search
+    <Shell title="Items" path="/items" user={user} env={c.env.APP_ENV} flush>
+      <div class="list-h">
+        <form method="get" action="/items">
+          {q && <input type="hidden" name="q" value={q} />}
+          <select name="kind" class="title-select" aria-label="Which items" onchange="this.form.submit()">
+            <option value="">All items</option>
+            <option value="product" selected={kind === 'product'}>
+              Products
+            </option>
+            <option value="material" selected={kind === 'material'}>
+              Ingredients and materials
+            </option>
+          </select>
+        </form>
+        <span class="muted" style="font-size:12.5px">
+          {stats?.n ?? 0} items · {stats?.with_prod ?? 0} with production info · last copied from Katana{' '}
+          {stats?.last ? fmtWhen(stats.last) : 'never'}
+        </span>
+        <div class="grow" />
+        <form class="search" method="get" action="/items">
+          {kind && <input type="hidden" name="kind" value={kind} />}
+          <input name="q" value={q} placeholder="Search name or SKU" style="width:220px" aria-label="Search name or SKU" />
+        </form>
+        {canEdit && (
+          <form method="post" action="/items/sync">
+            <button class="btn" type="submit">
+              Copy items from Katana
             </button>
           </form>
-          {canEdit && (
-            <form method="post" action="/items/sync">
-              <button class="btn small" type="submit">
-                Copy items from Katana
-              </button>
-            </form>
-          )}
-        </div>
-        {rows.length ? (
-          <table>
-            <thead>
-              <tr>
-                <th>Item</th>
-                <th>SKU</th>
-                <th>Type</th>
-                <th>Category</th>
-                <th>Unit</th>
-                <th>Pareve / Meaty</th>
-                <th>Production info</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr>
-                  <td>
-                    <a href={`/items/${r.id}`}>{r.name}</a>
-                  </td>
-                  <td>{r.sku ?? <span class="muted">None</span>}</td>
-                  <td>{r.kind === 'material' ? 'Ingredient / material' : 'Product'}</td>
-                  <td>{r.category ?? ''}</td>
-                  <td>{unit(r)}</td>
-                  <td>{r.prod_updated ? <KosherPill k={r.kosher} /> : ''}</td>
-                  <td>
-                    {r.prod_updated ? (
-                      <span class="pill green">
-                        {r.n_tasks} task{r.n_tasks === 1 ? '' : 's'}, {r.n_steps} machine step{r.n_steps === 1 ? '' : 's'}
-                      </span>
-                    ) : (
-                      <span class="pill orange">Not added</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          <p class="card-b muted">
-            {stats?.n ? 'No items match.' : 'No items yet. Click "Copy items from Katana" to bring them across.'}
-          </p>
         )}
-      </section>
+      </div>
+      {(c.req.query('msg') || c.req.query('err')) && (
+        <div style="padding:14px 20px 0">
+          <Flash msg={c.req.query('msg')} err={c.req.query('err')} />
+        </div>
+      )}
+      {rows.length ? (
+        <table>
+          <thead>
+            <tr>
+              <th style="padding-left:20px">Name</th>
+              <th>SKU</th>
+              <th>Type</th>
+              <th>Category</th>
+              <th>Unit</th>
+              <th>Pareve / Meaty</th>
+              <th>Production info</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr>
+                <td style="padding-left:20px">
+                  <a href={`/items/${r.id}${q || kind ? '?' + new URLSearchParams({ ...(q ? { q } : {}), ...(kind ? { kind } : {}) }) : ''}`}>{r.name}</a>
+                </td>
+                <td>{r.sku ?? <span class="muted">None</span>}</td>
+                <td>{r.kind === 'material' ? 'Ingredient / material' : 'Product'}</td>
+                <td>{r.category ?? ''}</td>
+                <td>{unit(r)}</td>
+                <td>{r.prod_updated ? <KosherPill k={r.kosher} /> : ''}</td>
+                <td>
+                  {r.kind === 'material' ? (
+                    ''
+                  ) : r.prod_updated ? (
+                    <span class="pill green">
+                      {r.n_tasks} task{r.n_tasks === 1 ? '' : 's'}, {r.n_steps} machine step{r.n_steps === 1 ? '' : 's'}
+                    </span>
+                  ) : (
+                    <span class="pill orange">Not added</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p class="card-b muted">{stats?.n ? 'No items match.' : 'No items yet. Click "Copy items from Katana" to bring them across.'}</p>
+      )}
+      {rows.length === 300 && <p class="card-b muted">Showing the first 300. Search or pick a type to narrow the list.</p>}
     </Shell>,
   );
 });
@@ -323,7 +313,7 @@ itemRoutes.get('/:id{[0-9]+}', async (c) => {
   }
 
   return c.html(
-    <Shell title={item.name} path="/items" user={user} env={c.env.APP_ENV}>
+    <Shell title={item.name} path="/items" user={user} env={c.env.APP_ENV} flush>
       <div class="split">
         <ItemListPane db={c.env.DB} current={item} q={q} kind={kind} />
         <div class="detail">
