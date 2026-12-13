@@ -11,7 +11,6 @@ export type Tab = 'info' | 'production' | 'nutrition' | 'transactions' | 'histor
 
 export const tabsFor = (it: Item): { key: Tab; label: string }[] => [
   { key: 'info', label: 'Item info' },
-  ...(it.kind === 'material' ? [] : [{ key: 'production' as Tab, label: 'Production' }]),
   { key: 'nutrition', label: 'Nutrition' },
   { key: 'transactions', label: 'Transactions' },
   { key: 'history', label: 'History' },
@@ -173,7 +172,7 @@ async function StockPanel(props: { apiKey: string | undefined; item: Item }) {
   );
 }
 
-export function InfoTab(props: { item: Item; kosher: string | null; apiKey: string | undefined; units: Child; editingUnits: boolean }) {
+export function InfoTab(props: { item: Item; kosher: string | null; apiKey: string | undefined; units: Child; editingUnits: boolean; production?: Child }) {
   const it = props.item;
   return (
     <>
@@ -194,7 +193,7 @@ export function InfoTab(props: { item: Item; kosher: string | null; apiKey: stri
             {it.kind !== 'material' && (
               <>
                 <dt>Pareve / Meaty</dt>
-                <dd>{props.kosher ? kosherLabel(props.kosher) : <span class="muted">Not set (Production tab)</span>}</dd>
+                <dd>{props.kosher ? kosherLabel(props.kosher) : <span class="muted">Not set (see Production)</span>}</dd>
                 <dt>Made here</dt>
                 <dd>{it.is_producible ? 'Yes' : 'No'}</dd>
               </>
@@ -234,6 +233,7 @@ export function InfoTab(props: { item: Item; kosher: string | null; apiKey: stri
         </div>
       </div>
       {props.editingUnits && props.units}
+      {props.production && <div style="margin-top:28px">{props.production}</div>}
     </>
   );
 }
