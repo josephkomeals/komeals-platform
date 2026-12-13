@@ -35,7 +35,9 @@ export type StepTime = {
   operator_name: string;
   started_at: string;
   ended_at: string | null;
+  end_reason: string | null;
   base_seconds: number;
+  note?: string | null;
 };
 
 /** A change to one Katana record. Throws with Katana's own explanation when it refuses. */
@@ -48,11 +50,12 @@ async function katanaPatch(key: string, path: string, body: unknown) {
   if (res.ok) return;
   if (res.status === 429) throw new Error('Katana is busy (too many requests this minute). Wait a minute and try again.');
   let why = '';
+  const text = await res.text().catch(() => '');
   try {
-    const j = (await res.json()) as { message?: string; details?: { message?: string }[] };
-    why = [j.message, ...(j.details ?? []).map((d) => d.message)].filter(Boolean).join(' ');
+    const j = JSON.parse(text) as { message?: string; details?: { path?: string; message?: string }[] };
+    why = [j.message, ...(j.details ?? []).map((d) => [d.path, d.message].filter(Boolean).join(' '))].filter(Boolean).join(' · ');
   } catch {
-    /* no body */
+    why = text.slice(0, 300);
   }
   throw new Error(`Katana answered ${res.status}${why ? `: ${why}` : '.'}`);
 }
@@ -90,24 +93,35 @@ export const fmtDuration = (sec: number) => {
 
 export const stepRoutes = new Hono<AppEnv>();
 
-type Ctx = { user: User; key: string; db: D1Database; rowId: string; back: string };
+type Ctx = { user: User; key: string; db: D1Database; rowId: string; back: string; form: Record<string, unknown> };
 
 async function setup(c: { get: (k: 'user') => User | undefined; env: AppEnv['Bindings']; req: { param: (k: string) => string; parseBody: () => Promise<Record<string, unknown>> } }): Promise<Ctx | string> {
   const user = c.get('user')!;
   const key = c.env.KATANA_API_KEY;
   const rowId = c.req.param('id');
-  const moId = String((await c.req.parseBody())['mo'] ?? '');
-  const back = /^[0-9]+$/.test(moId) ? `/op/mo/${moId}` : '/op';
+  const form = await c.req.parseBody();
+  const moId = String(form['mo'] ?? '');
+  const back = /^[0-9]+$/.test(moId) ? `/op/mo/${moId}?step=${rowId}` : '/op';
   if (!key) return withMsg(back, 'This app can’t reach Katana yet.', false);
-  return { user, key, db: c.env.DB, rowId, back };
+  return { user, key, db: c.env.DB, rowId, back, form };
 }
 
 /** Close the open stretches on a step (all of them, or one person's), stamped now. */
-async function closeStretches(db: D1Database, rowId: number, reason: 'pause' | 'done' | 'close', userId?: number) {
+async function closeStretches(db: D1Database, rowId: number, reason: 'pause' | 'done' | 'close', userId?: number, note?: string) {
   const now = new Date().toISOString();
   if (userId == null) await db.prepare('UPDATE op_step_time SET ended_at = ?, end_reason = ? WHERE katana_row_id = ? AND ended_at IS NULL').bind(now, reason, rowId).run();
   else await db.prepare('UPDATE op_step_time SET ended_at = ?, end_reason = ? WHERE katana_row_id = ? AND user_id = ? AND ended_at IS NULL').bind(now, reason, rowId, userId).run();
+  if (note) {
+    // The reason column arrives with database update 0021; without it the pause still works.
+    try {
+      await db.prepare('UPDATE op_step_time SET note = ? WHERE katana_row_id = ? AND ended_at = ?').bind(note, rowId, now).run();
+    } catch {
+      /* update 0021 not applied yet */
+    }
+  }
 }
+
+export const PAUSE_REASONS = ['Break', 'Waiting on ingredients', 'Kashrut check', 'Equipment issue', 'Helping another job'];
 
 const canFinish = (user: User, row: StepRow, me: Operator | null, times: StepTime[]) =>
   user.role !== 'operator' ||
@@ -168,7 +182,8 @@ stepRoutes.post('/step/:id{[0-9]+}/start', async (c) => {
 stepRoutes.post('/step/:id{[0-9]+}/pause', async (c) => {
   const s = await setup(c);
   if (typeof s === 'string') return c.redirect(s);
-  const { user, key, db, rowId, back } = s;
+  const { user, key, db, rowId, back, form } = s;
+  const reason = PAUSE_REASONS.find((r) => r === String(form['reason'] ?? '')) ?? null;
   try {
     const me = operatorFor((await katanaGet<Operator>(key, '/operators?limit=250')).data, user.name);
     const row = await readRow(key, rowId);
@@ -176,16 +191,18 @@ stepRoutes.post('/step/:id{[0-9]+}/pause', async (c) => {
     const times = (await stepTimesForMo(db, row.manufacturing_order_id)) ?? [];
     if (!canFinish(user, row, me, times)) return c.redirect(withMsg(back, 'Only the person working on this job, or the office, can pause it.', false));
     // An operator pauses their own clock; an office user pauses everyone's on this step.
-    await closeStretches(db, row.id, 'pause', user.role === 'operator' ? user.id : undefined);
+    await closeStretches(db, row.id, 'pause', user.role === 'operator' ? user.id : undefined, reason ?? undefined);
     const stillOpen = (await stepTimesForMo(db, row.manufacturing_order_id))!.filter((t) => t.katana_row_id === row.id && !t.ended_at);
     const secs = Math.round(workedSeconds((await stepTimesForMo(db, row.manufacturing_order_id))!, row.id));
-    const body: Record<string, unknown> = { total_actual_time: secs };
-    if (!stillOpen.length && row.status !== 'COMPLETED') body.status = 'PAUSED';
-    await katanaPatch(key, `/manufacturing_order_operation_rows/${row.id}`, body);
-    const after = await readRow(key, row.id);
-    const ok = !!after && (body.status ? after.status === 'PAUSED' : true) && Math.abs(Number(after.total_actual_time) - secs) < 2;
+    // Katana refuses an actual time on a step that isn't completed (422), so Pause only changes the status.
+    // Our clock keeps the time; Done writes the total to Katana.
+    const body: Record<string, unknown> = {};
+    if (!stillOpen.length && row.status !== 'COMPLETED' && row.status !== 'PAUSED') body.status = 'PAUSED';
+    if (body.status) await katanaPatch(key, `/manufacturing_order_operation_rows/${row.id}`, body);
+    const after = body.status ? await readRow(key, row.id) : row;
+    const ok = !!after && (body.status ? after.status === 'PAUSED' : true);
     await dropKatanaCache(db, 'op_jobs');
-    await audit(db, user.id, 'katana_operation', row.id, 'pause', { mo: row.manufacturing_order_id, operation: row.operation_name, katana: body, verified: ok });
+    await audit(db, user.id, 'katana_operation', row.id, 'pause', { mo: row.manufacturing_order_id, operation: row.operation_name, reason, katana: body, verified: ok });
     return c.redirect(
       ok
         ? withMsg(back, `${row.operation_name ?? 'Job'} paused after ${fmtDuration(secs)}.${stillOpen.length ? ' Someone else is still working on it.' : ''}`)
@@ -205,15 +222,14 @@ async function finishStep(db: D1Database, key: string, user: User, me: Operator 
   const names = [...new Set(times.filter((t) => t.katana_row_id === row.id).map((t) => t.operator_name))];
   const completedBy = names.length ? names.map((name) => ({ name })) : me ? [{ operator_id: me.id }] : [];
   const body: Record<string, unknown> = { status: 'COMPLETED' };
-  if (times.some((t) => t.katana_row_id === row.id)) body.total_actual_time = secs; // only our clock's time; never invent one
   if (completedBy.length) body.completed_by_operators = completedBy;
   await katanaPatch(key, `/manufacturing_order_operation_rows/${row.id}`, body);
-  let after = await readRow(key, row.id);
-  if (after && body.total_actual_time != null && Math.abs(Number(after.total_actual_time) - secs) >= 2) {
-    // Katana can set its own time when a step completes; put the real time back.
+  // The actual time goes in a second change, once the step is completed (Katana refuses it on an open step).
+  if (times.some((t) => t.katana_row_id === row.id)) {
+    body.total_actual_time = secs; // only our clock's time; never invent one
     await katanaPatch(key, `/manufacturing_order_operation_rows/${row.id}`, { total_actual_time: secs });
-    after = await readRow(key, row.id);
   }
+  const after = await readRow(key, row.id);
   const ok = after?.status === 'COMPLETED' && (body.total_actual_time == null || Math.abs(Number(after.total_actual_time) - secs) < 2);
   return { ok, secs, body };
 }

@@ -4,17 +4,19 @@
 
 import { Hono } from 'hono';
 import type { Child } from 'hono/jsx';
-import { Doc } from '../shared/layout';
 import type { AppEnv } from '../shared/types';
-import { Flash, fmtNum, fmtWhen, withMsg } from '../modules/production/common';
+import { fmtNum, fmtWhen, withMsg } from '../modules/production/common';
 import { audit } from '../shared/auth';
 import { addDays, allPages, cachedKatana, dropKatanaCache, katanaGet, londonDay } from '../modules/production/katana';
 import type { Item } from '../modules/production/items';
 import { bestUnit, loadUnits, withSmallMetric, type Unit } from '../modules/production/units';
-import { fmtDuration, stepRoutes, stepTimesForMo, workedSeconds } from './steps';
+import { fmtDuration, PAUSE_REASONS, stepRoutes, stepTimesForMo, workedSeconds, type StepTime } from './steps';
+import { KFlash, KShell, stepChip, Tick } from './ui';
+import { labelRoutes, LABELS } from './labels';
 
 export const operatorRoutes = new Hono<AppEnv>();
 operatorRoutes.route('/', stepRoutes);
+operatorRoutes.route('/', labelRoutes);
 
 type MO = {
   id: number;
@@ -26,55 +28,6 @@ type MO = {
   additional_info: string | null;
 };
 type RecipeRow = { id: number; variant_id: number; notes: string | null; planned_quantity_per_unit: number; total_actual_quantity: number | null };
-
-const css = `
-.op{max-width:1100px;margin:0 auto;padding:20px 20px 60px;display:flex;flex-direction:column;gap:16px}
-.opbar{height:56px;background:#21263c;color:#fff;display:flex;align-items:center;gap:14px;padding:0 20px}
-.opbar b{font-size:18px;font-weight:500}.opbar .grow{flex:1}
-.opbar a,.opbar button{color:#fff}
-.jobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
-.job{display:block;background:#fff;border:1px solid var(--line);border-radius:10px;padding:16px 18px;color:var(--ink);text-decoration:none}
-.job:hover{border-color:var(--blue);text-decoration:none;color:var(--ink)}
-.job .n{font-size:18px;font-weight:500}.job .q{font-size:22px;margin-top:8px}.job .m{color:var(--muted);margin-top:6px;font-size:13px}
-.big{font-size:26px;font-weight:500}
-.rtable td{padding:14px 16px;vertical-align:middle}
-.amt{font-size:22px;font-weight:500}.small{font-size:12.5px;color:var(--muted)}
-.ubtns{display:flex;gap:6px;flex-wrap:wrap}
-.ubtns button{min-width:52px;height:40px;border:1px solid var(--field);border-radius:8px;background:#fff;font:inherit;font-size:15px;cursor:pointer;padding:0 10px}
-.ubtns button.on{background:var(--blue);border-color:var(--blue);color:#fff}
-.back{font-size:15px}
-.seg{display:flex;gap:0;border:1px solid var(--field);border-radius:8px;overflow:hidden;width:max-content;max-width:100%}
-.seg a{padding:12px 18px;font-size:15px;color:var(--ink);text-decoration:none;border-right:1px solid var(--field)}.seg a:last-child{border-right:0}
-.seg a.on{background:var(--blue);color:#fff}.seg a:hover{text-decoration:none}
-.stepbtns{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
-.stepbtns form{margin:0}.stepbtns .btn{height:48px;font-size:16px;min-width:96px}
-.btn.go{background:#2e7d32;border-color:#2e7d32;color:#fff}.btn.warn{background:#fff;border-color:#e08a00;color:#a35f00}
-.clock{font-size:13px;color:var(--muted);margin-top:4px}.clock b{color:var(--ink);font-weight:500}
-`;
-
-function OpShell(props: { title: string; name: string; office?: boolean; children: Child }) {
-  return (
-    <Doc title={props.title}>
-      <style dangerouslySetInnerHTML={{ __html: css }} />
-      <header class="opbar">
-        <b>KoMeals · Kitchen</b>
-        <span class="grow" />
-        {props.office && (
-          <a href="/" style="color:#d6d9e6">
-            ← Back to the main app
-          </a>
-        )}
-        <span>{props.name}</span>
-        <form method="post" action="/logout">
-          <button class="btn ghost small" type="submit" style="background:transparent;border-color:#4b5272;color:#fff">
-            Log out
-          </button>
-        </form>
-      </header>
-      <div class="op">{props.children}</div>
-    </Doc>
-  );
-}
 
 const fmtAmt = (x: number) => {
   const n = Number(x) || 0;
@@ -91,9 +44,6 @@ async function itemsByVariant(db: D1Database, ids: number[]) {
   return out;
 }
 
-const statusPill = (s: string) =>
-  s === 'IN_PROGRESS' ? <span class="pill blue">In progress</span> : s === 'BLOCKED' ? <span class="pill red">Blocked</span> : <span class="pill orange">Not started</span>;
-
 // ---------- Jobs: open make order operations from Katana ----------
 // A job is one operation on a make order (for example "Plate" or "Packaging"); Katana assigns operators per operation.
 
@@ -105,6 +55,8 @@ type OpRow = {
   rank: number;
   assigned_operators: { operator_id: number; name: string }[];
   total_actual_time?: string | number | null;
+  planned_time_parameter?: string | number | null;
+  type?: string | null;
 };
 type Operator = { id: number; operator_name: string };
 
@@ -131,9 +83,9 @@ operatorRoutes.get('/', async (c) => {
   const who = ['me', 'unassigned', 'everyone'].includes(c.req.query('who') ?? '') ? (c.req.query('who') as string) : 'me';
   if (!key)
     return c.html(
-      <OpShell title="Jobs" name={user.name} office={user.role !== 'operator'}>
-        <p class="msg">This app can’t reach Katana yet, so there are no jobs to show.</p>
-      </OpShell>,
+      <KShell title="Jobs" heading="Jobs" name={user.name} office={user.role !== 'operator'}>
+        <div class="kmsg err">This app can’t reach Katana yet, so there are no jobs to show.</div>
+      </KShell>,
     );
   let mos: MO[] = [];
   let rows: OpRow[] = [];
@@ -157,9 +109,9 @@ operatorRoutes.get('/', async (c) => {
     }));
   } catch (e) {
     return c.html(
-      <OpShell title="Jobs" name={user.name} office={user.role !== 'operator'}>
-        <p class="msg">Couldn't read jobs from Katana: {(e as Error).message}</p>
-      </OpShell>,
+      <KShell title="Jobs" heading="Jobs" name={user.name} office={user.role !== 'operator'}>
+        <div class="kmsg err">Couldn't read jobs from Katana: {(e as Error).message}</div>
+      </KShell>,
     );
   }
   const me = operatorFor(ops, user.name);
@@ -190,13 +142,26 @@ operatorRoutes.get('/', async (c) => {
   const items = await itemsByVariant(c.env.DB, [...new Set(jobs.map((j) => moById.get(j.manufacturing_order_id)!.variant_id))]);
   const link = (w: string, h: string) => `/op?when=${w}&who=${h}`;
   const unassignedCount = rows.filter((r) => moById.has(r.manufacturing_order_id) && r.assigned_operators.length === 0 && dueOk(moById.get(r.manufacturing_order_id)!)).length;
+  const heading = who === 'unassigned' ? 'Not assigned' : who === 'everyone' ? 'Everyone’s jobs' : 'My jobs';
+  const myCount = me ? rows.filter((r) => moById.has(r.manufacturing_order_id) && r.assigned_operators.some((o) => o.operator_id === me.id) && dueOk(moById.get(r.manufacturing_order_id)!)).length : 0;
   return c.html(
-    <OpShell title="Jobs" name={user.name} office={user.role !== 'operator'}>
+    <KShell title="Jobs" heading={heading} meta={`KoMeals · Kitchen · ${WHEN.find((w) => w.key === when)!.label}`} name={user.name} sub={me ? `${myCount} job${myCount === 1 ? '' : 's'} ${WHEN.find((w) => w.key === when)!.label.toLowerCase()}` : undefined} office={user.role !== 'operator'}>
       <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-        <h1 style="flex:1">{who === 'unassigned' ? 'Not assigned' : who === 'everyone' ? 'Everyone’s jobs' : 'My jobs'}</h1>
-        <form method="get" action="/op">
+        <div class="ktabs" style="flex:none">
+          <a class={who === 'me' ? 'on' : ''} href={link(when, 'me')}>
+            My jobs
+          </a>
+          <a class={who === 'unassigned' ? 'on' : ''} href={link(when, 'unassigned')}>
+            Not assigned{unassignedCount ? ` (${unassignedCount})` : ''}
+          </a>
+          <a class={who === 'everyone' ? 'on' : ''} href={link(when, 'everyone')}>
+            Everyone
+          </a>
+        </div>
+        <span style="flex:1" />
+        <form method="get" action="/op" style="margin:0">
           <input type="hidden" name="who" value={who} />
-          <select name="when" onchange="this.form.submit()" style="height:44px;font-size:16px" aria-label="Which days">
+          <select class="ksel" name="when" onchange="this.form.submit()" aria-label="Which days">
             {WHEN.map((w) => (
               <option value={w.key} selected={w.key === when}>
                 {w.label}
@@ -205,69 +170,45 @@ operatorRoutes.get('/', async (c) => {
           </select>
         </form>
       </div>
-      <div class="seg">
-        <a class={who === 'me' ? 'on' : ''} href={link(when, 'me')}>
-          My jobs
-        </a>
-        <a class={who === 'unassigned' ? 'on' : ''} href={link(when, 'unassigned')}>
-          Not assigned{unassignedCount ? ` (${unassignedCount})` : ''}
-        </a>
-        <a class={who === 'everyone' ? 'on' : ''} href={link(when, 'everyone')}>
-          Everyone
-        </a>
-      </div>
-      <Flash msg={c.req.query('msg')} err={c.req.query('err')} />
+      <KFlash msg={c.req.query('msg')} err={c.req.query('err')} />
       {who === 'me' && !me && (
-        <p class="msg">
-          “{user.name}” isn’t an operator in Katana, so no jobs can be assigned to you. Ask the office to add you in Katana under Settings → Operators,
-          using the same name.
-        </p>
+        <div class="kmsg err">
+          “{user.name}” isn’t an operator in Katana, so no jobs can be assigned to you. Ask the office to add you in Katana under Settings → Operators, using the
+          same name.
+        </div>
       )}
       {jobs.length ? (
-        <div class="jobs">
+        <div class="kjobs">
           {jobs.map((j) => {
             const m = moById.get(j.manufacturing_order_id)!;
             const it = items.get(m.variant_id);
-            const overdue = m.production_deadline_date && londonDay(new Date(m.production_deadline_date)) < today;
+            const overdue = !!m.production_deadline_date && londonDay(new Date(m.production_deadline_date)) < today;
             return (
-              <a class="job" href={`/op/mo/${m.id}`}>
-                <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
-                  <span class="n">{it?.name ?? 'Item not copied yet'}</span>
-                  {overdue ? <span class="pill red">Overdue</span> : opPill(j.status)}
+              <a class="kjob" href={`/op/mo/${m.id}?step=${j.id}`}>
+                <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
+                  <span class="op">{j.operation_name ?? 'Job'}</span>
+                  {stepChip(j.status, overdue)}
                 </div>
+                <div class="n">{it?.name ?? 'Item not copied yet'}</div>
                 <div class="q">
-                  {j.operation_name ?? 'Job'} · {fmtNum(Number(m.planned_quantity) || 0, 2)} {it?.uom ?? ''}
+                  <b>{fmtNum(Number(m.planned_quantity) || 0, 2)}</b> {it?.uom ?? ''} · {j.assigned_operators.length ? j.assigned_operators.map((o) => o.name).join(', ') : 'Not assigned'}
                 </div>
                 <div class="m">
                   {m.order_no}
                   {m.production_deadline_date ? ` · due ${fmtWhen(m.production_deadline_date)}` : ''}
                 </div>
-                <div class="m">{j.assigned_operators.length ? j.assigned_operators.map((o) => o.name).join(', ') : 'Not assigned'}</div>
               </a>
             );
           })}
         </div>
       ) : (
-        <p class="muted" style="font-size:16px">
+        <p class="kmuted" style="font-size:16px">
           No {who === 'unassigned' ? 'unassigned ' : ''}jobs {WHEN.find((w) => w.key === when)!.label.toLowerCase()}.
         </p>
       )}
-    </OpShell>,
+    </KShell>,
   );
 });
-
-const opPill = (s: string) =>
-  s === 'IN_PROGRESS' ? (
-    <span class="pill blue">In progress</span>
-  ) : s === 'PAUSED' ? (
-    <span class="pill orange">Paused</span>
-  ) : s === 'BLOCKED' ? (
-    <span class="pill red">Blocked</span>
-  ) : s === 'COMPLETED' ? (
-    <span class="pill green">Done</span>
-  ) : (
-    <span class="pill orange">Not started</span>
-  );
 
 // ---------- Assign a job to me (writes to Katana) ----------
 // Only fills an empty assignment: it never takes a job from someone else. Checks Katana before and after, and logs it.
@@ -303,13 +244,39 @@ operatorRoutes.post('/op-row/:id{[0-9]+}/assign', async (c) => {
   }
 });
 
-// ---------- One job: the recipe in kitchen units ----------
+// ---------- One job: timer, labels and the recipe (layout from Joseph's mockup, Operator.dc.html) ----------
+// /op/mo/:id shows one step of a make order. ?step= picks it; without it: my running step, else mine, else the first open one.
+
+const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
+const clockText = (sec: number) => {
+  const s = Math.max(0, Math.round(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+};
+
+/** Planned seconds for a step: per unit × quantity, or once for setup / fixed steps. */
+const plannedSecs = (r: OpRow, qty: number) => (Number(r.planned_time_parameter) || 0) * (r.type === 'setup' || r.type === 'fixed' ? 1 : qty);
+
+/** Paused time on a step: the gaps between one stretch ending and the next starting. */
+function pausedSecs(times: StepTime[], now = Date.now()) {
+  const sorted = [...times].sort((a, b) => a.started_at.localeCompare(b.started_at));
+  let paused = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    const t = sorted[i];
+    if (!t.ended_at || t.end_reason !== 'pause') continue;
+    const next = sorted[i + 1];
+    paused += ((next ? Date.parse(next.started_at) : now) - Date.parse(t.ended_at)) / 1000;
+  }
+  return Math.max(0, paused);
+}
 
 operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
   const user = c.get('user')!;
   const key = c.env.KATANA_API_KEY;
   const id = c.req.param('id');
   if (!key) return c.redirect('/op');
+  const office = user.role !== 'operator';
   let mo: MO;
   let rows: RecipeRow[];
   let opRows: OpRow[] = [];
@@ -325,21 +292,39 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
     ]);
   } catch (e) {
     return c.html(
-      <OpShell title="Job" name={user.name} office={user.role !== 'operator'}>
-        <a class="back" href="/op">
-          ← All jobs
-        </a>
-        <p class="msg">Couldn't read this job from Katana: {(e as Error).message}</p>
-      </OpShell>,
+      <KShell title="Job" heading="Job" back="/op" name={user.name} office={office}>
+        <div class="kmsg err">Couldn't read this job from Katana: {(e as Error).message}</div>
+      </KShell>,
     );
   }
   const me = operatorFor(operators, user.name);
   const times = await stepTimesForMo(c.env.DB, mo.id);
+  opRows.sort((a, b) => a.rank - b.rank);
   const openSteps = opRows.filter((r) => r.status !== 'COMPLETED');
   const lastOpen = mo.status !== 'DONE' && openSteps.length === 1 ? openSteps[0].id : null;
+  const wanted = Number(c.req.query('step'));
+  const mineAssigned = (r: OpRow) => !!me && r.assigned_operators.some((o) => o.operator_id === me.id);
+  const step =
+    opRows.find((r) => r.id === wanted) ??
+    opRows.find((r) => (times ?? []).some((t) => t.katana_row_id === r.id && t.user_id === user.id && !t.ended_at)) ??
+    openSteps.find(mineAssigned) ??
+    openSteps[0] ??
+    opRows[0] ??
+    null;
+
   const items = await itemsByVariant(c.env.DB, [mo.variant_id, ...rows.map((r) => r.variant_id)]);
   const product = items.get(mo.variant_id);
   const qty = Number(mo.planned_quantity) || 0; // Katana sends some numbers as strings
+  const pu = product?.uom || 'pcs';
+  let method: { method: string; updated_at: string } | null = null;
+  let methodReady = true;
+  if (product) {
+    try {
+      method = await c.env.DB.prepare('SELECT method, updated_at FROM item_method WHERE item_id = ?').bind(product.id).first<{ method: string; updated_at: string }>();
+    } catch {
+      methodReady = false; // database update 0022 not applied yet
+    }
+  }
   const lines: { name: string; base: string; perUnit: number; total: number; units: Unit[]; mode: string; notes: string | null }[] = [];
   for (const r of rows) {
     const it = items.get(r.variant_id);
@@ -348,187 +333,368 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
     const per = Number(r.planned_quantity_per_unit) || 0;
     lines.push({ name: it?.name ?? `Katana item ${r.variant_id}`, base, perUnit: per, total: per * qty, units, mode: it?.unit_mode ?? 'auto', notes: r.notes });
   }
-  const pu = product?.uom || 'pcs';
+
+  // Timer for the chosen step
+  const st = (times ?? []).filter((t) => step && t.katana_row_id === step.id);
+  const running = st.filter((t) => !t.ended_at);
+  const myRun = running.find((t) => t.user_id === user.id);
+  const worked = step ? (st.length ? workedSeconds(st, step.id) : Number(step.total_actual_time) || 0) : 0;
+  const planned = step ? plannedSecs(step, qty) : 0;
+  const paused = pausedSecs(st);
+  const lastPause = [...st].reverse().find((t) => t.end_reason === 'pause');
+  const assignedToMe = !!step && mineAssigned(step);
+  const canStart = !!step && !!me && times !== null && step.status !== 'COMPLETED' && step.status !== 'BLOCKED' && !myRun && (assignedToMe || !step.assigned_operators.length);
+  const canFinish = !!step && step.status !== 'COMPLETED' && (office || st.some((t) => t.user_id === user.id) || assignedToMe);
+  const started = step && (step.status === 'IN_PROGRESS' || step.status === 'PAUSED' || st.length > 0);
+  const isLast = !!step && step.id === lastOpen;
+  const late = !!mo.production_deadline_date && londonDay(new Date(mo.production_deadline_date)) < londonDay(new Date());
+  const pct = planned > 0 ? Math.min(100, Math.round((worked / planned) * 100)) : 0;
+  const chip = !step ? (
+    <span class="chip">No steps</span>
+  ) : running.length ? (
+    <span class="chip run">Running</span>
+  ) : step.status === 'PAUSED' ? (
+    <span class="chip pause">Paused{lastPause?.note ? ` · ${lastPause.note}` : ''}</span>
+  ) : (
+    stepChip(step.status)
+  );
+  const hidden = (
+    <>
+      <input type="hidden" name="mo" value={String(mo.id)} />
+    </>
+  );
+  const kindLabel = /^(pcs|ea|each|portion|portions|pack|packs)$/i.test(pu) ? 'Made per each' : 'Batch';
+
+  // Labels: copies default to the order quantity for product labels, 1 for the rest.
+  const defaultCopies = (k: string) => (k === 'product' && /^(pcs|ea|each|portion|portions|pack|packs)$/i.test(pu) ? Math.max(1, Math.round(qty)) : 1);
+
   return c.html(
-    <OpShell title={product?.name ?? 'Job'} name={user.name} office={user.role !== 'operator'}>
-      <a class="back" href="/op">
-        ← All jobs
-      </a>
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
-        <div>
-          <h1 class="big">{product?.name ?? 'Item not copied yet'}</h1>
-          <p class="sub">
-            {mo.order_no}
-            {mo.production_deadline_date ? ` · due ${fmtWhen(mo.production_deadline_date)}` : ''}
-          </p>
-        </div>
-        <div style="text-align:right">
-          <div class="big">
-            {fmtNum(qty, 2)} {pu}
-          </div>
-          {statusPill(mo.status)}
-        </div>
-      </div>
-      <Flash msg={c.req.query('msg')} err={c.req.query('err')} />
-      <section class="card" style="overflow:hidden">
-        <div class="card-h">
-          <h2 style="flex:1">Jobs on this order</h2>
-        </div>
-        {opRows.length ? (
-          <table class="rtable">
-            <tbody>
-              {opRows
-                .sort((a, b) => a.rank - b.rank)
-                .map((r) => {
-                  const mine = (times ?? []).filter((t) => t.katana_row_id === r.id);
-                  const running = mine.filter((t) => !t.ended_at);
-                  const myRun = running.find((t) => t.user_id === user.id);
-                  const secs = mine.length ? workedSeconds(mine, r.id) : Number(r.total_actual_time) || 0;
-                  const assignedToMe = !!me && r.assigned_operators.some((o) => o.operator_id === me.id);
-                  const canStart = !!me && times !== null && r.status !== 'COMPLETED' && r.status !== 'BLOCKED' && !myRun && (assignedToMe || !r.assigned_operators.length);
-                  const canFinish = r.status !== 'COMPLETED' && (user.role !== 'operator' || mine.some((t) => t.user_id === user.id) || assignedToMe);
-                  const post = (act: string, label: string, cls: string, confirm?: string) => (
-                    <form method="post" action={`/op/step/${r.id}/${act}`} onsubmit={confirm ? `return confirm(${JSON.stringify(confirm)})` : undefined}>
-                      <input type="hidden" name="mo" value={String(mo.id)} />
-                      <button class={`btn ${cls}`} type="submit">
-                        {label}
-                      </button>
+    <KShell
+      title={product?.name ?? 'Job'}
+      heading={product?.name ?? 'Item not copied yet'}
+      meta={`${mo.order_no} · ${fmtNum(qty, 2)} ${pu}${mo.production_deadline_date ? ` · due ${fmtWhen(mo.production_deadline_date)}` : ''}`}
+      back="/op"
+      name={user.name}
+      sub={step && opRows.length > 1 ? `Step ${opRows.indexOf(step) + 1} of ${opRows.length}` : undefined}
+      office={office}
+    >
+      <KFlash msg={c.req.query('msg')} err={c.req.query('err')} />
+      {mo.status === 'DONE' && <div class="kmsg ok">This order is done in Katana.</div>}
+      <div class="kjobgrid">
+        <div class="kleft">
+          <section class="kcard ktimer" aria-label="Timer">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <span class="kh">{step?.operation_name ?? 'Job'}</span>
+              {late && step?.status !== 'COMPLETED' ? <span class="chip late">Overdue</span> : chip}
+            </div>
+            <div class="kclock" data-secs={String(Math.round(worked))} data-run={running.length ? String(running.length) : undefined}>
+              {clockText(worked)}
+            </div>
+            <div class="kstats">
+              <span>
+                Planned <strong>{planned ? fmtDuration(planned) : '–'}</strong>
+              </span>
+              <span>
+                Paused <strong>{fmtDuration(paused)}</strong>
+              </span>
+              <span>
+                Started <strong>{st.length ? hhmm(st[0].started_at) : '–'}</strong>
+              </span>
+            </div>
+            <div class="kbarbg">
+              <div class="kbarfg" style={`width:${pct}%;${pct >= 100 ? 'background:var(--k-orange)' : ''}`} />
+            </div>
+            <div style="font-size:13px;color:var(--k-ink2);margin-top:10px">
+              {step ? (step.assigned_operators.length ? step.assigned_operators.map((o) => o.name).join(', ') : 'Not assigned') : ''}
+              {running.length ? ` · working now: ${running.map((t) => t.operator_name).join(', ')}` : ''}
+            </div>
+
+            {step && step.status !== 'COMPLETED' && (
+              <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px">
+                {!step.assigned_operators.length && me && !canStart && (
+                  <form method="post" action={`/op/op-row/${step.id}/assign`} style="margin:0">
+                    {hidden}
+                    <button class="kbtn big" type="submit">
+                      Assign to me
+                    </button>
+                  </form>
+                )}
+                {canStart && (
+                  <form method="post" action={`/op/step/${step.id}/start`} style="margin:0">
+                    {hidden}
+                    <button class="kbtn big teal" type="submit">
+                      {started ? 'Resume' : 'Start'}
+                    </button>
+                  </form>
+                )}
+                {canFinish && (myRun || (office && running.length > 0)) && (
+                  <>
+                    <button class="kbtn big orange" type="button" data-ask-reason>
+                      Pause
+                    </button>
+                    <form method="post" action={`/op/step/${step.id}/pause`} class="kreasons" data-reasons hidden>
+                      {hidden}
+                      <div style="font-size:14px;font-weight:700;margin-bottom:8px">Why are you pausing?</div>
+                      {PAUSE_REASONS.map((r) => (
+                        <button type="submit" name="reason" value={r}>
+                          {r}
+                        </button>
+                      ))}
                     </form>
-                  );
-                  return (
-                  <tr>
-                    <td style="font-size:16px">
-                      {r.operation_name ?? 'Job'}
-                      {(secs > 0 || running.length > 0) && (
-                        <div class="clock" data-run={running.length ? String(running.length) : undefined} data-secs={String(Math.round(secs))}>
-                          <b data-clock>{fmtDuration(secs)}</b> worked
-                          {running.length ? ` · running now (${running.map((t) => t.operator_name).join(', ')})` : ''}
-                        </div>
-                      )}
-                    </td>
-                    <td>{opPill(r.status)}</td>
-                    <td>{r.assigned_operators.length ? r.assigned_operators.map((o) => o.name).join(', ') : <span class="muted">Not assigned</span>}</td>
-                    <td style="text-align:right">
-                      <div class="stepbtns">
-                        {!r.assigned_operators.length && r.status !== 'COMPLETED' && me && (
-                          <form method="post" action={`/op/op-row/${r.id}/assign`}>
-                            <input type="hidden" name="mo" value={String(mo.id)} />
-                            <button class="btn ghost" type="submit">
-                              Assign to me
-                            </button>
-                          </form>
-                        )}
-                        {canStart && post('start', r.status === 'PAUSED' || secs > 0 ? 'Resume' : 'Start', 'go')}
-                        {canFinish && (myRun || (user.role !== 'operator' && running.length > 0)) && post('pause', 'Pause', 'warn')}
-                        {canFinish && r.id !== lastOpen && (r.status === 'IN_PROGRESS' || r.status === 'PAUSED' || myRun) && post('done', 'Done', '')}
-                        {canFinish &&
-                          r.id === lastOpen &&
-                          (r.status === 'IN_PROGRESS' || r.status === 'PAUSED' || myRun) &&
-                          post(
-                            'close',
-                            'Done as recipe',
-                            '',
-                            `Close ${mo.order_no}? Katana will add ${fmtNum(qty, 2)} ${product?.uom ?? ''} to stock and use the ingredients exactly as the recipe says.`,
-                          )}
-                      </div>
-                    </td>
-                  </tr>
-                  );
-                })}
-            </tbody>
-          </table>
-        ) : (
-          <p class="card-b muted">No jobs (operations) on this order in Katana.</p>
-        )}
-        {!me && <p class="card-b muted" style="border-top:1px solid var(--line)">“{user.name}” isn’t an operator in Katana, so you can’t start or be assigned jobs.</p>}
-        {times === null && (
-          <p class="card-b muted" style="border-top:1px solid var(--line)">
-            Start / Pause / Done appear once the office applies the latest database update (Settings → Database).
-          </p>
-        )}
-        {lastOpen && (
-          <p class="card-b muted" style="border-top:1px solid var(--line)">
-            “Done as recipe” finishes the last job and closes the order in Katana: it adds the full planned quantity to stock and uses the ingredients as
-            the recipe says.
-          </p>
-        )}
-      </section>
-      {mo.additional_info && <p class="card card-b" style="margin:0;white-space:pre-wrap">{mo.additional_info}</p>}
-      <section class="card" style="overflow:hidden">
-        <div class="card-h">
-          <h2 style="flex:1">Recipe</h2>
-          <span class="muted">Tap a unit to switch. Small text is the Katana amount.</span>
+                  </>
+                )}
+              </div>
+            )}
+            {!me && <p class="kmuted" style="margin:12px 0 0">“{user.name}” isn’t an operator in Katana, so you can’t start jobs.</p>}
+            {times === null && <p class="kmuted" style="margin:12px 0 0">Start / Pause appear once the office applies the latest database update (Settings → Database).</p>}
+            {opRows.length > 1 && (
+              <div class="ksteps" aria-label="Steps on this order">
+                {opRows.map((r) => (
+                  <a class={r.id === step?.id ? 'on' : ''} href={`/op/mo/${mo.id}?step=${r.id}`}>
+                    {r.operation_name ?? 'Job'}
+                    {r.status === 'COMPLETED' ? ' ✓' : ''}
+                  </a>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section class="kcard" aria-label="Print labels" style="display:flex;flex-direction:column">
+            <div style="padding:14px 18px 8px;display:flex;align-items:center;gap:8px">
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#16181D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6 9V2h12v7" />
+                <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+                <rect x="6" y="14" width="12" height="8" />
+              </svg>
+              <h2 style="margin:0;font-size:15px;font-weight:700">Print labels</h2>
+            </div>
+            <form method="get" action={`/op/mo/${mo.id}/labels`} target="_blank" data-labels style="margin:0">
+              {LABELS.map((l) => (
+                <div class="klab">
+                  <input type="hidden" name={`n_${l.key}`} value="0" data-n />
+                  <button type="button" class="kbox" aria-pressed="false" aria-label={`Select ${l.name}`} data-box>
+                    <Tick />
+                  </button>
+                  <div style="flex:1;min-width:0">
+                    <div style="font-size:14px;font-weight:600">{l.name}</div>
+                    <div style="font-size:12px;color:var(--k-muted)">{l.size}</div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:4px">
+                    <button type="button" class="kstep" aria-label={`Fewer ${l.name}`} data-minus>
+                      −
+                    </button>
+                    <span class="num" style="min-width:32px;text-align:center;font-size:15px;font-weight:700" data-q>
+                      {defaultCopies(l.key)}
+                    </span>
+                    <button type="button" class="kstep" aria-label={`More ${l.name}`} data-plus>
+                      +
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <div style="padding:12px 18px 16px;border-top:1px solid var(--k-line2)">
+                <button type="submit" class="kbtn dark" style="width:100%;height:50px" data-print disabled>
+                  Print 0 labels
+                </button>
+              </div>
+            </form>
+          </section>
         </div>
-        {lines.length ? (
-          <table class="rtable">
-            <thead>
-              <tr>
-                <th>Ingredient</th>
-                <th style="text-align:right">Per {pu}</th>
-                <th style="text-align:right">For this order</th>
-                <th>Unit</th>
-              </tr>
-            </thead>
-            <tbody>
-              {lines.map((l, i) => {
+
+        <section class="kcard kright krecipe" aria-label="Recipe">
+          <div class="krh">
+            <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap">
+              <h2 style="margin:0;font-size:17px;font-weight:700">
+                Recipe for {fmtNum(qty, 2)} {pu}
+              </h2>
+              <span class="chip">{kindLabel}</span>
+            </div>
+            <div style="font-size:13px;color:var(--k-muted);margin-top:2px">Tick each ingredient as it goes in · tap a unit to switch</div>
+            <div class="kcols">
+              <span style="width:32px;flex:none" />
+              <span style="flex:1">Ingredient</span>
+              <span style="width:90px;text-align:right">Per {pu}</span>
+              <span style="width:130px;text-align:right">Total</span>
+            </div>
+          </div>
+          {mo.additional_info && <div style="padding:10px 18px;border-bottom:1px solid var(--k-line2);white-space:pre-wrap;font-size:13px">{mo.additional_info}</div>}
+          <div>
+            {lines.length ? (
+              lines.map((l, i) => {
                 const pu1 = bestUnit(l.perUnit, l.units, l.mode);
                 const tu = bestUnit(l.total, l.units, l.mode);
                 const fp = pu1?.factor || 1;
                 const ft = tu?.factor || 1;
                 return (
-                  <tr data-row={String(i)} data-per={String(l.perUnit)} data-total={String(l.total)}>
-                    <td>
-                      <div style="font-size:16px">{l.name}</div>
-                      {l.notes && <div class="small">{l.notes}</div>}
-                    </td>
-                    <td style="text-align:right">
-                      <div class="amt" style="font-size:17px" data-per-out>
-                        {fmtAmt(l.perUnit / fp)} {pu1?.name ?? l.base}
+                  <div class="king" data-row={String(i)} data-per={String(l.perUnit)} data-total={String(l.total)}>
+                    <button type="button" class="kbox tealbox" aria-label={`Mark ${l.name} added`} data-tick>
+                      <Tick />
+                    </button>
+                    <div style="flex:1;min-width:0">
+                      <div class="iname">{l.name}</div>
+                      {l.notes && <div class="ksmall">{l.notes}</div>}
+                      {l.units.length > 1 && (
+                        <div class="ubtns">
+                          {l.units.map((u) => (
+                            <button type="button" class={u === tu ? 'on' : ''} data-f={String(u.factor)} data-u={u.name}>
+                              {u.name}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div class="kper">
+                      <div class="v" data-per-out>
+                        {fmtAmt(l.perUnit / fp)}
                       </div>
-                      <div class="small">
-                        {fmtAmt(l.perUnit)} {l.base}
+                      <div class="ksmall" data-per-unit>
+                        {pu1?.name ?? l.base} per {pu}
                       </div>
-                    </td>
-                    <td style="text-align:right">
-                      <div class="amt" data-total-out>
-                        {fmtAmt(l.total / ft)} {tu?.name ?? l.base}
+                    </div>
+                    <div class="ktot">
+                      <div class="v">
+                        <span data-total-out>{fmtAmt(l.total / ft)}</span> <span style="font-size:15px;color:var(--k-ink2)" data-total-unit>{tu?.name ?? l.base}</span>
                       </div>
-                      <div class="small">
-                        {fmtAmt(l.total)} {l.base}
+                      <div class="ksmall">
+                        Katana: {fmtAmt(l.total)} {l.base}
                       </div>
-                    </td>
-                    <td>
-                      <div class="ubtns">
-                        {l.units.map((u) => (
-                          <button type="button" class={u === tu ? 'on' : ''} data-f={String(u.factor)} data-u={u.name}>
-                            {u.name}
-                          </button>
-                        ))}
-                      </div>
-                    </td>
-                  </tr>
+                    </div>
+                  </div>
                 );
-              })}
-            </tbody>
-          </table>
-        ) : (
-          <p class="card-b muted">This make order has no recipe rows in Katana.</p>
-        )}
-      </section>
+              })
+            ) : (
+              <p class="kmuted" style="padding:14px 18px;margin:0">This make order has no recipe rows in Katana.</p>
+            )}
+          </div>
+          {product && (method || (office && methodReady)) && (
+            <div class="kmethod">
+              <div style="display:flex;align-items:center;gap:8px">
+                <h2 style="margin:0;font-size:17px;font-weight:700;flex:1">Method</h2>
+                {office && method && (
+                  <button type="button" class="kbtn" style="height:36px;font-size:13px" data-edit-method>
+                    Edit
+                  </button>
+                )}
+              </div>
+              {method && (
+                <ol data-method-view>
+                  {method.method
+                    .split(/\n+/)
+                    .map((l) => l.replace(/^\s*\d+[.)]\s*/, '').trim())
+                    .filter(Boolean)
+                    .map((l) => (
+                      <li>{l}</li>
+                    ))}
+                </ol>
+              )}
+              {office && (
+                <form method="post" action={`/op/item/${product.id}/method`} data-method-form hidden={!!method} style="margin:8px 0 0">
+                  <input type="hidden" name="back" value={`/op/mo/${mo.id}${step ? `?step=${step.id}` : ''}`} />
+                  <textarea name="method" placeholder={'One step per line, e.g.\nPreheat the iCombi to 180°C\nToss the carrots in honey and oil\nRoast 25 minutes, turning once'}>
+                    {method?.method ?? ''}
+                  </textarea>
+                  <button class="kbtn teal" type="submit" style="margin-top:8px;height:44px">
+                    Save method
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+          {step && step.status !== 'COMPLETED' && mo.status !== 'DONE' && (
+            <div class="kfoot">
+              {canFinish && started ? (
+                isLast ? (
+                  <form
+                    method="post"
+                    action={`/op/step/${step.id}/close`}
+                    onsubmit={`return confirm(${JSON.stringify(`Close ${mo.order_no}? Katana will add ${fmtNum(qty, 2)} ${pu} to stock and use the ingredients exactly as the recipe says.`)})`}
+                  >
+                    {hidden}
+                    <button class="kbtn teal" type="submit" style="width:100%;height:60px;font-size:18px;display:flex;align-items:center;justify-content:center;gap:10px">
+                      <Tick /> Done as recipe
+                    </button>
+                  </form>
+                ) : (
+                  <form method="post" action={`/op/step/${step.id}/done`}>
+                    {hidden}
+                    <button class="kbtn teal" type="submit" style="width:100%;height:60px;font-size:18px;display:flex;align-items:center;justify-content:center;gap:10px">
+                      <Tick /> {step.operation_name ?? 'Job'} done
+                    </button>
+                  </form>
+                )
+              ) : (
+                <span class="kmuted" style="flex:1">{canStart ? 'Press Start to begin. You can finish the job here when it’s done.' : 'Only the person on this job can finish it.'}</span>
+              )}
+              {isLast && canFinish && started && (
+                <button type="button" class="kbtn" style="height:60px" disabled title="Coming next">
+                  Used different amounts
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
       <script
         dangerouslySetInnerHTML={{
           __html: `
-document.querySelectorAll('[data-run]').forEach(el=>{const s0=Number(el.dataset.secs)||0,n=Number(el.dataset.run)||1,t0=Date.now(),b=el.querySelector('[data-clock]');
-  const tick=()=>{const m=Math.round((s0+n*(Date.now()-t0)/1000)/60);b.textContent=m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min'};setInterval(tick,30000)});
 const fmt=n=>{const a=Math.abs(n);return a>=10?n.toLocaleString('en-GB',{maximumFractionDigits:1}):a>=1?n.toLocaleString('en-GB',{maximumFractionDigits:2}):String(Number(n.toPrecision(3)))};
-document.querySelectorAll('tr[data-row]').forEach(tr=>{tr.querySelectorAll('.ubtns button').forEach(b=>b.addEventListener('click',()=>{
+// unit buttons
+document.querySelectorAll('.king').forEach(tr=>{tr.querySelectorAll('.ubtns button').forEach(b=>b.addEventListener('click',()=>{
   const f=Number(b.dataset.f)||1,u=b.dataset.u;
-  tr.querySelector('[data-per-out]').textContent=fmt(Number(tr.dataset.per)/f)+' '+u;
-  tr.querySelector('[data-total-out]').textContent=fmt(Number(tr.dataset.total)/f)+' '+u;
+  tr.querySelector('[data-per-out]').textContent=fmt(Number(tr.dataset.per)/f);
+  tr.querySelector('[data-per-unit]').textContent=u+' per ${pu.replace(/[^\w ]/g, '')}';
+  tr.querySelector('[data-total-out]').textContent=fmt(Number(tr.dataset.total)/f);
+  tr.querySelector('[data-total-unit]').textContent=u;
   tr.querySelectorAll('.ubtns button').forEach(x=>x.classList.toggle('on',x===b));
-}))});`,
+}))});
+// ingredient ticks, remembered on this tablet for this order
+const tk='op-ticks-${mo.id}';let ticks={};try{ticks=JSON.parse(localStorage.getItem(tk)||'{}')}catch(e){}
+document.querySelectorAll('.king').forEach(tr=>{const b=tr.querySelector('[data-tick]'),i=tr.dataset.row;
+  const set=on=>{b.classList.toggle('on',on);tr.classList.toggle('ticked',on);b.setAttribute('aria-pressed',on?'true':'false')};set(!!ticks[i]);
+  b.addEventListener('click',()=>{ticks[i]=!ticks[i];localStorage.setItem(tk,JSON.stringify(ticks));set(ticks[i])})});
+// live clock
+const ck=document.querySelector('.kclock[data-run]');if(ck){const s0=Number(ck.dataset.secs)||0,n=Number(ck.dataset.run)||1,t0=Date.now();
+  const p=x=>String(x).padStart(2,'0');setInterval(()=>{const s=Math.round(s0+n*(Date.now()-t0)/1000);ck.textContent=Math.floor(s/3600)+':'+p(Math.floor(s%3600/60))+':'+p(s%60)},1000)}
+const em=document.querySelector('[data-edit-method]');if(em)em.addEventListener('click',()=>{const f=document.querySelector('[data-method-form]');f.hidden=!f.hidden});
+// pause asks for a reason
+const ask=document.querySelector('[data-ask-reason]');if(ask)ask.addEventListener('click',()=>{const f=document.querySelector('[data-reasons]');f.hidden=!f.hidden});
+// labels: tick a type, set copies, print
+const lf=document.querySelector('[data-labels]');if(lf){const pb=lf.querySelector('[data-print]');
+  const sum=()=>{let t=0;lf.querySelectorAll('.klab').forEach(r=>{const on=r.querySelector('[data-box]').classList.contains('on'),q=Number(r.querySelector('[data-q]').textContent)||0;r.querySelector('[data-n]').value=on?q:0;if(on)t+=q});pb.textContent='Print '+t+' label'+(t===1?'':'s');pb.disabled=!t};
+  lf.querySelectorAll('.klab').forEach(r=>{const b=r.querySelector('[data-box]'),q=r.querySelector('[data-q]');
+    b.addEventListener('click',()=>{b.classList.toggle('on');b.setAttribute('aria-pressed',b.classList.contains('on'));sum()});
+    r.querySelector('[data-minus]').addEventListener('click',()=>{q.textContent=Math.max(1,(Number(q.textContent)||1)-1);sum()});
+    r.querySelector('[data-plus]').addEventListener('click',()=>{q.textContent=(Number(q.textContent)||0)+1;sum()})});sum()}
+`,
         }}
       />
-    </OpShell>,
+    </KShell>,
   );
+});
+
+// ---------- Method: office edits it from the job screen ----------
+
+operatorRoutes.post('/item/:id{[0-9]+}/method', async (c) => {
+  const user = c.get('user')!;
+  const f = await c.req.parseBody();
+  const backRaw = String(f['back'] ?? '/op');
+  const back = /^\/op(\/mo\/[0-9]+(\?step=[0-9]+)?)?$/.test(backRaw) ? backRaw : '/op';
+  if (user.role === 'operator') return c.redirect(withMsg(back, 'Only the office can change the method.', false));
+  const itemId = Number(c.req.param('id'));
+  const text = String(f['method'] ?? '').replace(/\r/g, '').trim().slice(0, 8000);
+  try {
+    const before = await c.env.DB.prepare('SELECT method FROM item_method WHERE item_id = ?').bind(itemId).first<{ method: string }>();
+    if (text)
+      await c.env.DB.prepare(
+        `INSERT INTO item_method (item_id, method, updated_by, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(item_id) DO UPDATE SET method = excluded.method, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      )
+        .bind(itemId, text, user.id, new Date().toISOString())
+        .run();
+    else await c.env.DB.prepare('DELETE FROM item_method WHERE item_id = ?').bind(itemId).run();
+    await audit(c.env.DB, user.id, 'item', itemId, 'method', { before: before?.method ?? null, after: text || null });
+    return c.redirect(withMsg(back, 'Method saved.'));
+  } catch {
+    return c.redirect(withMsg(back, 'Apply the latest database update (Settings → Database) first.', false));
+  }
 });
