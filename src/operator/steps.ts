@@ -22,6 +22,7 @@ export type StepRow = {
   operation_name: string | null;
   status: string;
   rank: number;
+  type?: string | null;
   total_actual_time: string | number | null;
   assigned_operators: { operator_id: number; name: string }[];
   completed_by_operators?: { operator_id: number; name: string }[];
@@ -226,10 +227,19 @@ async function finishStep(db: D1Database, key: string, user: User, me: Operator 
   if (completedBy.length) body.completed_by_operators = completedBy;
   await katanaPatch(key, `/manufacturing_order_operation_rows/${row.id}`, body);
   // The actual time goes in a second change, once the step is completed (Katana refuses it on an open step).
-  if (times.some((t) => t.katana_row_id === row.id)) {
+  // Only for time-based steps (process, setup): fixed-cost and per-unit steps have no time in Katana.
+  let timeNote: string | null = null;
+  if (times.some((t) => t.katana_row_id === row.id) && (row.type === 'process' || row.type === 'setup')) {
     body.total_actual_time = secs; // only our clock's time; never invent one
-    await katanaPatch(key, `/manufacturing_order_operation_rows/${row.id}`, { total_actual_time: secs });
+    try {
+      await katanaPatch(key, `/manufacturing_order_operation_rows/${row.id}`, { total_actual_time: secs });
+    } catch (e) {
+      // Not worth stopping the job for: the time stays in our clock and the audit log.
+      timeNote = (e as Error).message;
+      delete body.total_actual_time;
+    }
   }
+  if (timeNote) body.time_not_saved = timeNote;
   const after = await readRow(key, row.id);
   const ok = after?.status === 'COMPLETED' && (body.total_actual_time == null || Math.abs(Number(after.total_actual_time) - secs) < 2);
   return { ok, secs, body };
@@ -269,7 +279,7 @@ stepRoutes.post('/step/:id{[0-9]+}/close', async (c) => {
     if (open.length) return c.redirect(withMsg(back, `Finish ${open.map((r) => r.operation_name ?? 'the other jobs').join(', ')} first.`, false));
     const moRes = await fetch(`${BASE}/manufacturing_orders/${moId}`, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } });
     if (!moRes.ok) throw new Error(`Katana answered ${moRes.status}.`);
-    const mo = (await moRes.json()) as { status: string; order_no: string; variant_id: number; planned_quantity: number | string; location_id?: number };
+    const mo = (await moRes.json()) as { status: string; order_no: string; variant_id: number; planned_quantity: number | string; location_id?: number; additional_info?: string | null };
     if (mo.status === 'DONE') return c.redirect(withMsg(back, `${mo.order_no} is already done.`));
     const times = (await stepTimesForMo(db, moId)) ?? [];
     if (!canFinish(user, row, me, times)) return c.redirect(withMsg(back, 'Only the person working on this job, or the office, can finish it.', false));
@@ -279,18 +289,32 @@ stepRoutes.post('/step/:id{[0-9]+}/close', async (c) => {
     const recipe = (await katanaGet<RRow>(key, `/manufacturing_order_recipe_rows?manufacturing_order_id=${moId}&limit=250`)).data;
     if (recipe.some((r) => notAvailable(r.ingredient_availability))) return c.redirect(withMsg(back, NOT_AVAILABLE_MSG, false));
     const tracked = await batchTracked(key, [mo.variant_id, ...recipe.map((r) => r.variant_id)]);
+    // Quantities: how much was made, and what each ingredient really used. Missing ingredient amounts follow
+    // the made quantity (e.g. 80 of 100 kg made → 80% of each ingredient).
+    const planned = Number(mo.planned_quantity) || 0;
+    const madeRaw = String(form['made'] ?? '').trim();
+    const made = madeRaw === '' ? planned : Number(madeRaw);
+    if (!(made > 0) || made > planned * 20) return c.redirect(withMsg(back, 'Enter how much was made (more than 0).', false));
+    const current = (r: RRow) => (r.total_actual_quantity != null ? Number(r.total_actual_quantity) : (Number(r.planned_quantity_per_unit) || 0) * planned);
+    const amounts = new Map<number, number>();
+    for (const r of recipe) {
+      const typed = String(form[`ia_${r.id}`] ?? '').trim();
+      const v = typed !== '' ? Number(typed) : planned > 0 ? current(r) * (made / planned) : current(r);
+      if (!(v >= 0) || !Number.isFinite(v)) return c.redirect(withMsg(back, 'One of the ingredient amounts isn’t a number.', false));
+      amounts.set(r.id, Math.round(v * 100000) / 100000);
+    }
     const ingBatches: { row: RRow; batchId: number; qty: number }[] = [];
-    for (const r of recipe.filter((x) => tracked.has(x.variant_id))) {
+    for (const r of recipe.filter((x) => tracked.has(x.variant_id) && (amounts.get(x.id) ?? 0) > 0)) {
       const picked = Number(form[`ib_${r.id}`]);
       if (!picked) return c.redirect(withMsg(back, 'Pick the batch used for every batch-tracked ingredient (the orange boxes).', false));
       const inStock = await batchesInStock(key, r.variant_id, mo.location_id);
       if (!inStock.some((b) => b.batch_id === picked)) return c.redirect(withMsg(back, 'One of the picked batches has no stock left in Katana. Pick again.', false));
-      const qty = r.total_actual_quantity != null ? Number(r.total_actual_quantity) : (Number(r.planned_quantity_per_unit) || 0) * (Number(mo.planned_quantity) || 0);
-      ingBatches.push({ row: r, batchId: picked, qty });
+      ingBatches.push({ row: r, batchId: picked, qty: amounts.get(r.id)! });
     }
     const outTracked = tracked.has(mo.variant_id);
     const batchCode = String(form['batch'] ?? '').trim().slice(0, 40);
     if (outTracked && !batchCode) return c.redirect(withMsg(back, 'Enter the batch code for what you made.', false));
+    const expiry = /^\d{4}-\d{2}-\d{2}$/.test(String(form['expiry'] ?? '')) ? String(form['expiry']) : null;
 
     let step = { ok: true, secs: 0, body: {} as Record<string, unknown> };
     if (row.status !== 'COMPLETED') step = await finishStep(db, key, user, me, row, 'close');
@@ -298,8 +322,19 @@ stepRoutes.post('/step/:id{[0-9]+}/close', async (c) => {
       await audit(db, user.id, 'katana_operation', row.id, 'done', { mo: moId, operation: row.operation_name, katana: step.body, verified: false });
       return c.redirect(withMsg(back, 'The last job didn’t show as done in Katana, so the order wasn’t closed. Check again in a minute.', false));
     }
-    // Ingredient batches: which batch each batch-tracked ingredient comes from.
-    for (const b of ingBatches) await katanaPatch(key, `/manufacturing_order_recipe_rows/${b.row.id}`, { traceability: [{ batch_id: b.batchId, quantity: String(b.qty) }] });
+    // Ingredients: real amounts (only where they differ) and the batch each batch-tracked one came from.
+    const changedIng: { recipe_row: number; before: number; after: number }[] = [];
+    for (const r of recipe) {
+      const after = amounts.get(r.id)!;
+      const body: Record<string, unknown> = {};
+      if (Math.abs(after - current(r)) > 1e-6) {
+        body.total_actual_quantity = after;
+        changedIng.push({ recipe_row: r.id, before: current(r), after });
+      }
+      const b = ingBatches.find((x) => x.row.id === r.id);
+      if (b) body.traceability = [{ batch_id: b.batchId, quantity: String(b.qty) }];
+      if (Object.keys(body).length) await katanaPatch(key, `/manufacturing_order_recipe_rows/${r.id}`, body);
+    }
     // Output batch: use the item's batch with this code if it exists, otherwise create it.
     let outBatchId: number | null = null;
     if (outTracked) {
@@ -311,13 +346,24 @@ stepRoutes.post('/step/:id{[0-9]+}/close', async (c) => {
         const res = await fetch(`${BASE}/batches`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ batch_number: batchCode, variant_id: mo.variant_id, batch_created_date: new Date().toISOString() }),
+          body: JSON.stringify({
+            batch_number: batchCode,
+            variant_id: mo.variant_id,
+            batch_created_date: new Date().toISOString(),
+            ...(expiry ? { expiration_date: `${expiry}T10:00:00.000Z` } : {}),
+          }),
         });
         if (!res.ok) throw new Error(`Katana wouldn't create batch ${batchCode} (${res.status}).`);
         outBatchId = ((await res.json()) as { id: number }).id;
       }
-      await katanaPatch(key, `/manufacturing_orders/${moId}`, { traceability: [{ batch_id: outBatchId }] });
+      if (existing && expiry) await katanaPatch(key, `/batch_stocks/${outBatchId}`, { expiration_date: `${expiry}T10:00:00.000Z` });
     }
+    // The order: how much was made (if not the plan) and its batch, then Done.
+    const moBody: Record<string, unknown> = {};
+    if (Math.abs(made - planned) > 1e-9) moBody.actual_quantity = made;
+    if (outBatchId) moBody.traceability = [{ batch_id: outBatchId }];
+    if (Object.keys(moBody).length > 1) moBody.additional_info = mo.additional_info ?? ''; // a multi-field change can blank the notes otherwise
+    if (Object.keys(moBody).length) await katanaPatch(key, `/manufacturing_orders/${moId}`, moBody);
     await katanaPatch(key, `/manufacturing_orders/${moId}`, { status: 'DONE' });
     const after = await fetch(`${BASE}/manufacturing_orders/${moId}`, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } });
     const ok = after.ok && ((await after.json()) as { status: string }).status === 'DONE';
@@ -326,13 +372,18 @@ stepRoutes.post('/step/:id{[0-9]+}/close', async (c) => {
       order_no: mo.order_no,
       last_step: row.operation_name,
       step: step.body,
-      batch: outTracked ? { code: batchCode, batch_id: outBatchId } : null,
+      batch: outTracked ? { code: batchCode, batch_id: outBatchId, expiry } : null,
+      made: { planned, made },
+      ingredient_amounts_changed: changedIng,
       ingredient_batches: ingBatches.map((b) => ({ recipe_row: b.row.id, batch_id: b.batchId, qty: b.qty })),
       verified: ok,
     });
     return c.redirect(
       ok
-        ? withMsg('/op', `${mo.order_no} is done${outTracked ? `, batch ${batchCode}` : ''}. Katana has added it to stock and used the ingredients as the recipe says.`)
+        ? withMsg(
+            '/op',
+            `${mo.order_no} is done${outTracked ? `, batch ${batchCode}` : ''}. Katana has added ${made} to stock and used the ingredients${changedIng.length ? ' with the amounts entered' : ' as the recipe says'}.`,
+          )
         : withMsg(back, 'Katana accepted it but doesn’t show the order as done yet. Check again in a minute.', false),
     );
   } catch (e) {

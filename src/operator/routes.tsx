@@ -400,6 +400,8 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
     }
   const missingNames = lines.filter((l) => l.missing).map((l) => l.name);
   const productTracked = tracked.has(mo.variant_id);
+  const lifeDays = product?.shelf_life_days ?? null;
+  const expiryDefault = lifeDays != null ? addDays(londonDay(new Date()), lifeDays) : '';
   const late = !!mo.production_deadline_date && londonDay(new Date(mo.production_deadline_date)) < londonDay(new Date());
   const pct = planned > 0 ? Math.min(100, Math.round((worked / planned) * 100)) : 0;
   const chip = !step ? (
@@ -523,6 +525,7 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
             </div>
             <form method="get" action={`/op/mo/${mo.id}/labels`} target="_blank" data-labels style="margin:0">
               <input type="hidden" name="batch" value={todayBatchCode()} data-label-batch />
+              <input type="hidden" name="expiry" value={expiryDefault} data-label-expiry />
               {LABELS.map((l) => (
                 <div class="klab">
                   <input type="hidden" name={`n_${l.key}`} value="0" data-n />
@@ -629,6 +632,20 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
                       <div class="ksmall">
                         Katana: {fmtAmt(l.total)} {l.base}
                       </div>
+                      {closing && (
+                        <label class="kadj" data-adj hidden>
+                          <input
+                            name={`ia_${l.rowId}`}
+                            form="closeform"
+                            inputmode="decimal"
+                            value={String(Math.round(l.total * 1000) / 1000)}
+                            data-plan={String(l.total)}
+                            aria-label={`Actual ${l.name} used`}
+                            disabled
+                          />{' '}
+                          {l.base}
+                        </label>
+                      )}
                     </div>
                   </div>
                 );
@@ -685,17 +702,29 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
                       method="post"
                       action={`/op/step/${step.id}/close`}
                       style="display:flex;gap:10px;align-items:center"
-                      onsubmit={`return confirm(${JSON.stringify(`Close ${mo.order_no}? Katana will add ${fmtNum(qty, 2)} ${pu} to stock and use the ingredients exactly as the recipe says.`)})`}
+                      onsubmit={`return confirm('Close ${mo.order_no.replace(/['\\]/g, '')}? Katana will add '+this.made.value+' ${pu.replace(/['\\]/g, '')} to stock and use the ingredient amounts shown.')`}
                     >
                       {hidden}
-                      {productTracked && (
-                        <label class="kbatch" style="flex:none;font-size:14px">
-                          Batch code
-                          <input name="batch" value={todayBatchCode()} required maxlength={40} style="width:120px" />
+                      <div class="kclose">
+                        <label class="kbatch">
+                          Made
+                          <input name="made" value={String(qty)} inputmode="decimal" required style="width:90px" data-made data-planned={String(qty)} /> {pu}
                         </label>
-                      )}
-                      <button class="kbtn teal" type="submit" style="flex:1;height:60px;font-size:18px;display:flex;align-items:center;justify-content:center;gap:10px">
-                        <Tick /> Done as recipe
+                        {productTracked && (
+                          <label class="kbatch">
+                            Batch code
+                            <input name="batch" value={todayBatchCode()} required maxlength={40} style="width:100px" />
+                          </label>
+                        )}
+                        {productTracked && (
+                          <label class="kbatch">
+                            Use by
+                            <input type="date" name="expiry" value={expiryDefault} style="width:150px" />
+                          </label>
+                        )}
+                      </div>
+                      <button class="kbtn teal" type="submit" style="flex:1;min-width:220px;height:60px;font-size:18px;display:flex;align-items:center;justify-content:center;gap:10px" data-done>
+                        <Tick /> <span data-done-label>Done as recipe</span>
                       </button>
                     </form>
                   )
@@ -710,8 +739,8 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
               ) : (
                 <span class="kmuted" style="flex:1">{canStart ? 'Press Start to begin. You can finish the job here when it’s done.' : 'Only the person on this job can finish it.'}</span>
               )}
-              {isLast && canFinish && started && (
-                <button type="button" class="kbtn" style="height:60px" disabled title="Coming next">
+              {closing && !missingNames.length && (
+                <button type="button" class="kbtn" style="height:60px" data-adjust>
                   Used different amounts
                 </button>
               )}
@@ -728,7 +757,8 @@ document.querySelectorAll('.king').forEach(tr=>{tr.querySelectorAll('.ubtns butt
   const f=Number(b.dataset.f)||1,u=b.dataset.u;
   tr.querySelector('[data-per-out]').textContent=fmt(Number(tr.dataset.per)/f);
   tr.querySelector('[data-per-unit]').textContent=u+' per ${pu.replace(/[^\w ]/g, '')}';
-  tr.querySelector('[data-total-out]').textContent=fmt(Number(tr.dataset.total)/f);
+  const md=document.querySelector('[data-made]'),rr=md&&Number(md.dataset.planned)>0&&Number(md.value)>0?Number(md.value)/Number(md.dataset.planned):1;
+  tr.querySelector('[data-total-out]').textContent=fmt(Number(tr.dataset.total)*rr/f);
   tr.querySelector('[data-total-unit]').textContent=u;
   tr.querySelectorAll('.ubtns button').forEach(x=>x.classList.toggle('on',x===b));
 }))});
@@ -741,10 +771,22 @@ document.querySelectorAll('.king').forEach(tr=>{const b=tr.querySelector('[data-
 const ck=document.querySelector('.kclock[data-run]');if(ck){const s0=Number(ck.dataset.secs)||0,n=Number(ck.dataset.run)||1,t0=Date.now();
   const p=x=>String(x).padStart(2,'0');setInterval(()=>{const s=Math.round(s0+n*(Date.now()-t0)/1000);ck.textContent=Math.floor(s/3600)+':'+p(Math.floor(s%3600/60))+':'+p(s%60)},1000)}
 const em=document.querySelector('[data-edit-method]');if(em)em.addEventListener('click',()=>{const f=document.querySelector('[data-method-form]');f.hidden=!f.hidden});
+// made quantity scales ingredient amounts; "Used different amounts" lets the operator type them
+const mdl=document.querySelector('[data-made]'),adjB=document.querySelector('[data-adjust]');let adjusting=false;
+const scale=()=>{const m=Number(mdl.value),p=Number(mdl.dataset.planned)||0,r=p>0&&m>0?m/p:1;
+  document.querySelectorAll('.king').forEach(tr=>{tr.querySelector('[data-total-out]').textContent=fmt(Number(tr.dataset.total)*r/(Number((tr.querySelector('.ubtns button.on')||{dataset:{}}).dataset.f)||1));
+    const i=tr.querySelector('[data-adj] input');if(i&&!i.dataset.touched)i.value=String(Math.round(Number(i.dataset.plan)*r*1000)/1000)});
+  updLabel()};
+const updLabel=()=>{const l=document.querySelector('[data-done-label]');if(!l)return;const p=Number(mdl&&mdl.dataset.planned),m=Number(mdl&&mdl.value);
+  l.textContent=adjusting?'Done with these amounts':(mdl&&m!==p?'Done: '+fmt(m)+' made':'Done as recipe')};
+if(mdl){mdl.addEventListener('input',scale)}
+document.querySelectorAll('[data-adj] input').forEach(i=>i.addEventListener('input',()=>{i.dataset.touched='1'}));
+if(adjB)adjB.addEventListener('click',()=>{adjusting=!adjusting;adjB.textContent=adjusting?'Cancel':'Used different amounts';
+  document.querySelectorAll('[data-adj]').forEach(l=>{l.hidden=!adjusting;l.querySelector('input').disabled=!adjusting});updLabel()});
 // pause asks for a reason
 const ask=document.querySelector('[data-ask-reason]');if(ask)ask.addEventListener('click',()=>{const f=document.querySelector('[data-reasons]');f.hidden=!f.hidden});
 // labels: tick a type, set copies, print
-const lf=document.querySelector('[data-labels]');if(lf){lf.addEventListener('submit',()=>{const b=document.querySelector('#closeform [name=batch]');if(b)lf.querySelector('[data-label-batch]').value=b.value});const pb=lf.querySelector('[data-print]');
+const lf=document.querySelector('[data-labels]');if(lf){lf.addEventListener('submit',()=>{const b=document.querySelector('#closeform [name=batch]');if(b)lf.querySelector('[data-label-batch]').value=b.value;const x=document.querySelector('#closeform [name=expiry]');if(x)lf.querySelector('[data-label-expiry]').value=x.value});const pb=lf.querySelector('[data-print]');
   const sum=()=>{let t=0;lf.querySelectorAll('.klab').forEach(r=>{const on=r.querySelector('[data-box]').classList.contains('on'),q=Number(r.querySelector('[data-q]').textContent)||0;r.querySelector('[data-n]').value=on?q:0;if(on)t+=q});pb.textContent='Print '+t+' label'+(t===1?'':'s');pb.disabled=!t};
   lf.querySelectorAll('.klab').forEach(r=>{const b=r.querySelector('[data-box]'),q=r.querySelector('[data-q]');
     b.addEventListener('click',()=>{b.classList.toggle('on');b.setAttribute('aria-pressed',b.classList.contains('on'));sum()});

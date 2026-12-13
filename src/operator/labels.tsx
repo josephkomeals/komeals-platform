@@ -66,6 +66,16 @@ labelRoutes.get('/mo/:id{[0-9]+}/labels', async (c) => {
   const name = product?.name ?? `Katana item ${mo.variant_id}`;
   const made = ukDate(new Date());
   const batch = (c.req.query('batch') ?? '').trim().slice(0, 40) || todayBatchCode();
+  // Use-by: the date entered on the job screen, else today + the item's shelf life (Units section on the item page).
+  let useBy = /^\d{4}-\d{2}-\d{2}$/.test(c.req.query('expiry') ?? '') ? ukDate(new Date(`${c.req.query('expiry')}T12:00:00Z`)) : '________';
+  if (useBy.startsWith('_') && product) {
+    try {
+      const life = (await db.prepare('SELECT shelf_life_days FROM items WHERE id = ?').bind(product.id).first<{ shelf_life_days: number | null }>())?.shelf_life_days;
+      if (life != null) useBy = ukDate(new Date(Date.now() + life * 86400000));
+    } catch {
+      /* update 0023 not applied */
+    }
+  }
   const kosherText = kosher === 'pareve' ? 'PAREVE' : kosher === 'meaty' ? 'MEATY' : 'KOSHER';
 
   await audit(db, user.id, 'katana_make_order', mo.id, 'print_labels', { order_no: mo.order_no, labels: Object.fromEntries(counts.map((l) => [l.key, l.n])) });
@@ -78,17 +88,17 @@ labelRoutes.get('/mo/:id{[0-9]+}/labels', async (c) => {
 <div class="ing"><b>Allergens:</b> ${allergens.length ? allergens.map((a) => `<b>${esc(a)}</b>`).join(', ') : 'None of the 14 allergens'}${mayContain.length ? ` · May contain ${mayContain.map(esc).join(', ')}` : ''}</div>
 <div class="foot"><span>${kosherText}</span><span>Made ${made}</span><span>Batch ${esc(mo.order_no)}</span><span>Keep refrigerated</span></div>`;
     if (k === 'date')
-      return `<div class="s1">${esc(name)}</div><div class="s2">Made ${made}</div><div class="s2">Use by ________</div><div class="s1">Batch ${esc(batch)}</div>`;
+      return `<div class="s1">${esc(name)}</div><div class="s2">Made ${made}</div><div class="s2">Use by ${useBy}</div><div class="s1">Batch ${esc(batch)}</div>`;
     if (k === 'kosher') return `<div class="kos">${kosherText}</div><div class="s3">${esc(name)}</div>`;
     return `<div class="name" style="font-size:28pt">${esc(name)}</div><div class="big">Qty ________</div><div class="s2">Made ${made} · Batch ${esc(mo.order_no)}</div><div class="s2">KoMeals · ${kosherText}</div>`;
   };
   const pages = counts.flatMap((l) => Array.from({ length: l.n }, () => `<section class="lab ${l.key}">${label(l.key)}</section>`)).join('\n');
-  const pageRules = counts.map((l) => `@page ${l.key}{size:${l.w} ${l.h};margin:0} .lab.${l.key}{page:${l.key};width:${l.w};height:${l.h}}`).join('\n');
+  const pageRules = counts.map((l) => `@page ${l.key}{size:${l.w} ${l.h};margin:0} .lab.${l.key}{page:${l.key};width:${l.w};height:calc(${l.h} - 0.02in)}`).join('\n');
   return c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Labels · ${esc(mo.order_no)}</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000}
-.lab{padding:0.12in;overflow:hidden;break-after:page;display:flex;flex-direction:column;gap:4pt}
-.lab:last-child{break-after:auto}
+.lab{padding:0.12in;overflow:hidden;display:flex;flex-direction:column;gap:4pt}
+.lab+.lab{break-before:page}
 .name{font-size:18pt;font-weight:700;line-height:1.1}.ing{font-size:8.5pt;line-height:1.25}
 .foot{margin-top:auto;display:flex;gap:10pt;font-size:9pt;font-weight:700;border-top:1px solid #000;padding-top:3pt}
 .s1{font-size:9pt;font-weight:700;line-height:1.1}.s2{font-size:8pt}.s3{font-size:7pt}.big{font-size:22pt;font-weight:700}

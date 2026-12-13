@@ -129,6 +129,7 @@ export async function UnitsSection(props: { db: D1Database; item: Item; canEdit:
         {!props.editing && (
           <span class="muted" style="font-size:12.5px">
             Kitchen app: {it.unit_mode === 'fixed' ? 'always the default unit' : 'best-fit unit'}
+            {it.shelf_life_days != null ? ` · use by ${it.shelf_life_days} day${it.shelf_life_days === 1 ? '' : 's'} after made` : ''}
           </span>
         )}
         {props.canEdit && !props.editing && (
@@ -282,6 +283,13 @@ function UnitsForm(props: { item: Item; base: string; units: Unit[]; missingStd:
             Always the operator default unit
           </label>
         </fieldset>
+        {props.item.shelf_life_days !== undefined && (
+          <label style="flex-direction:row;align-items:center;gap:8px;margin:0 0 12px;color:var(--ink)">
+            Use by
+            <input name="shelf_life_days" value={props.item.shelf_life_days != null ? String(props.item.shelf_life_days) : ''} inputmode="numeric" placeholder="e.g. 3" style="width:70px" />
+            days after it's made (the Kitchen app's default expiry date for new batches; leave empty for none)
+          </label>
+        )}
         {props.missingStd.length > 0 && (
           <label style="flex-direction:row;align-items:center;gap:6px;margin-bottom:12px">
             <input type="checkbox" name="add_std" value="1" style="height:auto" />
@@ -362,8 +370,12 @@ unitRoutes.post('/:id{[0-9]+}/units', async (c) => {
   const db = c.env.DB;
   const mode = s('unit_mode') === 'fixed' ? 'fixed' : 'auto';
   const hasMode = it.unit_mode !== undefined; // column exists once database update 0009 is applied
+  const hasLife = it.shelf_life_days !== undefined; // column exists once database update 0023 is applied
+  const lifeRaw = s('shelf_life_days');
+  const life = lifeRaw === '' ? null : Math.min(3650, Math.max(0, Math.round(Number(lifeRaw)) || 0));
   await db.batch([
     ...(hasMode ? [db.prepare('UPDATE items SET unit_mode = ? WHERE id = ?').bind(mode, id)] : []),
+    ...(hasLife ? [db.prepare('UPDATE items SET shelf_life_days = ? WHERE id = ?').bind(life, id)] : []),
     db.prepare('DELETE FROM item_units WHERE item_id = ?').bind(id),
     ...out.map((u, i) =>
       db
@@ -374,6 +386,6 @@ unitRoutes.post('/:id{[0-9]+}/units', async (c) => {
     ),
   ]);
   const slim = (us: Unit[]) => us.map(({ name, eq_qty, eq_unit, factor, show_operators, is_default }) => ({ name, eq_qty, eq_unit, factor, show_operators, is_default }));
-  await audit(db, c.get('user')!.id, 'item_units', id, 'update', { item: it.name, before: slim(before), after: slim(out), ...(hasMode && mode !== it.unit_mode ? { kitchen_units: { before: it.unit_mode, after: mode } } : {}) });
+  await audit(db, c.get('user')!.id, 'item_units', id, 'update', { item: it.name, before: slim(before), after: slim(out), ...(hasMode && mode !== it.unit_mode ? { kitchen_units: { before: it.unit_mode, after: mode } } : {}), ...(hasLife && life !== it.shelf_life_days ? { shelf_life_days: { before: it.shelf_life_days, after: life } } : {}) });
   return c.redirect(withMsg(`/items/${id}`, 'Units saved.') + '#units');
 });

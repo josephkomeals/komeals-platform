@@ -71,6 +71,10 @@ body.k a{color:var(--k-teal)}body.k a:hover{color:var(--k-teal-dark)}
 .king.missing{background:var(--k-red-soft)}.king.missing .iname{color:var(--k-red)}
 .kbatch{display:flex;align-items:center;gap:6px;margin-top:4px;font-size:12px;font-weight:700;color:var(--k-ink2)}
 .kbatch select,.kbatch input{height:34px;border:2px solid var(--k-orange);border-radius:8px;padding:0 8px;font:inherit;font-size:14px;background:#fff}
+.kclose{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.kclose .kbatch{margin:0;font-size:14px}
+.kadj{display:flex;align-items:center;justify-content:flex-end;gap:6px;font-size:13px;font-weight:600;color:var(--k-ink2);margin-top:4px}
+.kadj input{width:84px;height:36px;border:2px solid var(--k-orange);border-radius:8px;padding:0 8px;font-size:16px;font-weight:700;text-align:right}
+.kfoot{flex-wrap:wrap}
 .king.ticked .iname{text-decoration:line-through;color:var(--k-muted)}
 .iname{font-size:13px;line-height:1.2;font-weight:600;color:var(--k-ink2)}
 .ubtns{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
@@ -82,7 +86,7 @@ body.k a{color:var(--k-teal)}body.k a:hover{color:var(--k-teal-dark)}
 .ktot .v{font-family:'Space Grotesk',sans-serif;font-size:19px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
 .ksmall{font-size:11px;color:var(--k-muted)}
 .kfoot{padding:12px 18px;border-top:1px solid var(--k-line);background:#FBFBFC;display:flex;gap:10px;align-items:center}
-.kfoot form{flex:1;margin:0}
+.kfoot form{flex:1;margin:0;flex-wrap:wrap}
 .kmethod{padding:14px 18px;border-top:1px solid var(--k-line)}
 .kmethod ol{margin:8px 0 0;padding-left:22px;font-size:15px;line-height:1.45}.kmethod li{margin-bottom:6px}
 .kmethod textarea{width:100%;min-height:160px;font:inherit;font-size:14px;border:1px solid var(--k-field);border-radius:10px;padding:10px}
