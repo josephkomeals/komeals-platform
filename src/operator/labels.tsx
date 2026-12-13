@@ -6,13 +6,16 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../shared/types';
 import { audit } from '../shared/auth';
 import { katanaGet } from '../modules/production/katana';
+import { todayBatchCode } from './batches';
 
-export const LABELS = [
+// Only the date / batch sticker for now (12 Dec 2026). The others are kept for later.
+export const ALL_LABELS = [
   { key: 'product', name: 'Product label', size: '7.5 × 3.5 in · name, ingredients, allergens', w: '7.5in', h: '3.5in' },
   { key: 'date', name: 'Date / batch sticker', size: 'Small roll · made date, use-by, batch', w: '2in', h: '1in' },
   { key: 'kosher', name: 'Kosher certification', size: 'Small roll · Pareve / Meaty', w: '2in', h: '1in' },
   { key: 'case', name: 'Case label', size: '4 × 6 in · for the outer box', w: '6in', h: '4in' },
 ] as const;
+export const LABELS = ALL_LABELS.filter((l) => l.key === 'date');
 
 type MO = { id: number; order_no: string; variant_id: number; planned_quantity: number | string };
 type RecipeRow = { variant_id: number; planned_quantity_per_unit: number | string };
@@ -62,6 +65,7 @@ labelRoutes.get('/mo/:id{[0-9]+}/labels', async (c) => {
     .filter(Boolean);
   const name = product?.name ?? `Katana item ${mo.variant_id}`;
   const made = ukDate(new Date());
+  const batch = (c.req.query('batch') ?? '').trim().slice(0, 40) || todayBatchCode();
   const kosherText = kosher === 'pareve' ? 'PAREVE' : kosher === 'meaty' ? 'MEATY' : 'KOSHER';
 
   await audit(db, user.id, 'katana_make_order', mo.id, 'print_labels', { order_no: mo.order_no, labels: Object.fromEntries(counts.map((l) => [l.key, l.n])) });
@@ -74,7 +78,7 @@ labelRoutes.get('/mo/:id{[0-9]+}/labels', async (c) => {
 <div class="ing"><b>Allergens:</b> ${allergens.length ? allergens.map((a) => `<b>${esc(a)}</b>`).join(', ') : 'None of the 14 allergens'}${mayContain.length ? ` · May contain ${mayContain.map(esc).join(', ')}` : ''}</div>
 <div class="foot"><span>${kosherText}</span><span>Made ${made}</span><span>Batch ${esc(mo.order_no)}</span><span>Keep refrigerated</span></div>`;
     if (k === 'date')
-      return `<div class="s1">${esc(name)}</div><div class="s2">Made ${made}</div><div class="s2">Use by ________</div><div class="s3">${esc(mo.order_no)}</div>`;
+      return `<div class="s1">${esc(name)}</div><div class="s2">Made ${made}</div><div class="s2">Use by ________</div><div class="s1">Batch ${esc(batch)}</div>`;
     if (k === 'kosher') return `<div class="kos">${kosherText}</div><div class="s3">${esc(name)}</div>`;
     return `<div class="name" style="font-size:28pt">${esc(name)}</div><div class="big">Qty ________</div><div class="s2">Made ${made} · Batch ${esc(mo.order_no)}</div><div class="s2">KoMeals · ${kosherText}</div>`;
   };

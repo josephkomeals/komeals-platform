@@ -13,6 +13,7 @@ import { bestUnit, loadUnits, withSmallMetric, type Unit } from '../modules/prod
 import { fmtDuration, PAUSE_REASONS, stepRoutes, stepTimesForMo, workedSeconds, type StepTime } from './steps';
 import { KFlash, KShell, stepChip, Tick } from './ui';
 import { labelRoutes, LABELS } from './labels';
+import { batchesInStock, batchTracked, notAvailable, NOT_AVAILABLE_MSG, todayBatchCode, type BatchStock } from './batches';
 
 export const operatorRoutes = new Hono<AppEnv>();
 operatorRoutes.route('/', stepRoutes);
@@ -26,8 +27,17 @@ type MO = {
   planned_quantity: number;
   production_deadline_date: string | null;
   additional_info: string | null;
+  location_id?: number;
 };
-type RecipeRow = { id: number; variant_id: number; notes: string | null; planned_quantity_per_unit: number; total_actual_quantity: number | null };
+type RecipeRow = {
+  id: number;
+  variant_id: number;
+  notes: string | null;
+  planned_quantity_per_unit: number;
+  total_actual_quantity: number | null;
+  ingredient_availability?: string | null;
+  traceability?: { batch_id: number | null }[];
+};
 
 const fmtAmt = (x: number) => {
   const n = Number(x) || 0;
@@ -325,13 +335,45 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
       methodReady = false; // database update 0022 not applied yet
     }
   }
-  const lines: { name: string; base: string; perUnit: number; total: number; units: Unit[]; mode: string; notes: string | null }[] = [];
+  let tracked = new Set<number>();
+  try {
+    tracked = await batchTracked(key, [mo.variant_id, ...rows.map((r) => r.variant_id)]);
+  } catch {
+    /* Katana busy: batch fields just won't show */
+  }
+  const lines: {
+    rowId: number;
+    name: string;
+    base: string;
+    perUnit: number;
+    total: number;
+    units: Unit[];
+    mode: string;
+    notes: string | null;
+    missing: boolean;
+    tracked: boolean;
+    batches: BatchStock[];
+    picked: number | null;
+  }[] = [];
   for (const r of rows) {
     const it = items.get(r.variant_id);
     const base = it?.uom || '';
     const units = it ? withSmallMetric(await loadUnits(c.env.DB, it), base).filter((u) => u.show_operators || u.is_default).map((u) => ({ ...u, factor: Number(u.factor) || 1 })) : [];
     const per = Number(r.planned_quantity_per_unit) || 0;
-    lines.push({ name: it?.name ?? `Katana item ${r.variant_id}`, base, perUnit: per, total: per * qty, units, mode: it?.unit_mode ?? 'auto', notes: r.notes });
+    lines.push({
+      rowId: r.id,
+      name: it?.name ?? `Katana item ${r.variant_id}`,
+      base,
+      perUnit: per,
+      total: per * qty,
+      units,
+      mode: it?.unit_mode ?? 'auto',
+      notes: r.notes,
+      missing: notAvailable(r.ingredient_availability),
+      tracked: tracked.has(r.variant_id),
+      batches: [],
+      picked: r.traceability?.find((t) => t.batch_id != null)?.batch_id ?? null,
+    });
   }
 
   // Timer for the chosen step
@@ -347,6 +389,17 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
   const canFinish = !!step && step.status !== 'COMPLETED' && (office || st.some((t) => t.user_id === user.id) || assignedToMe);
   const started = step && (step.status === 'IN_PROGRESS' || step.status === 'PAUSED' || st.length > 0);
   const isLast = !!step && step.id === lastOpen;
+  const closing = isLast && canFinish && !!started && mo.status !== 'DONE';
+  if (closing)
+    for (const l of lines.filter((x) => x.tracked)) {
+      try {
+        l.batches = await batchesInStock(key, rows.find((r) => r.id === l.rowId)!.variant_id, mo.location_id);
+      } catch {
+        /* leave empty: the operator gets told on closing */
+      }
+    }
+  const missingNames = lines.filter((l) => l.missing).map((l) => l.name);
+  const productTracked = tracked.has(mo.variant_id);
   const late = !!mo.production_deadline_date && londonDay(new Date(mo.production_deadline_date)) < londonDay(new Date());
   const pct = planned > 0 ? Math.min(100, Math.round((worked / planned) * 100)) : 0;
   const chip = !step ? (
@@ -469,6 +522,7 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
               <h2 style="margin:0;font-size:15px;font-weight:700">Print labels</h2>
             </div>
             <form method="get" action={`/op/mo/${mo.id}/labels`} target="_blank" data-labels style="margin:0">
+              <input type="hidden" name="batch" value={todayBatchCode()} data-label-batch />
               {LABELS.map((l) => (
                 <div class="klab">
                   <input type="hidden" name={`n_${l.key}`} value="0" data-n />
@@ -526,13 +580,30 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
                 const fp = pu1?.factor || 1;
                 const ft = tu?.factor || 1;
                 return (
-                  <div class="king" data-row={String(i)} data-per={String(l.perUnit)} data-total={String(l.total)}>
+                  <div class={`king${l.missing ? ' missing' : ''}`} data-row={String(i)} data-per={String(l.perUnit)} data-total={String(l.total)}>
                     <button type="button" class="kbox tealbox" aria-label={`Mark ${l.name} added`} data-tick>
                       <Tick />
                     </button>
                     <div style="flex:1;min-width:0">
-                      <div class="iname">{l.name}</div>
+                      <div class="iname">
+                        {l.name}
+                        {l.missing && <span class="chip late" style="margin-left:8px;font-size:11px;padding:2px 8px">Not in stock</span>}
+                      </div>
                       {l.notes && <div class="ksmall">{l.notes}</div>}
+                      {l.tracked && closing && (
+                        <label class="kbatch">
+                          Batch{' '}
+                          <select name={`ib_${l.rowId}`} form="closeform" required>
+                            <option value="">Pick the batch used…</option>
+                            {l.batches.map((b) => (
+                              <option value={String(b.batch_id)} selected={b.batch_id === l.picked}>
+                                {b.batch_number} · {fmtAmt(Number(b.quantity_in_stock) || 0)} {l.base} in stock
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      {l.tracked && !closing && <div class="ksmall">Batch tracked: pick the batch when closing the order</div>}
                       {l.units.length > 1 && (
                         <div class="ubtns">
                           {l.units.map((u) => (
@@ -604,16 +675,30 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
             <div class="kfoot">
               {canFinish && started ? (
                 isLast ? (
-                  <form
-                    method="post"
-                    action={`/op/step/${step.id}/close`}
-                    onsubmit={`return confirm(${JSON.stringify(`Close ${mo.order_no}? Katana will add ${fmtNum(qty, 2)} ${pu} to stock and use the ingredients exactly as the recipe says.`)})`}
-                  >
-                    {hidden}
-                    <button class="kbtn teal" type="submit" style="width:100%;height:60px;font-size:18px;display:flex;align-items:center;justify-content:center;gap:10px">
-                      <Tick /> Done as recipe
-                    </button>
-                  </form>
+                  missingNames.length ? (
+                    <div class="kmsg err" style="flex:1">
+                      {NOT_AVAILABLE_MSG} ({missingNames.join(', ')})
+                    </div>
+                  ) : (
+                    <form
+                      id="closeform"
+                      method="post"
+                      action={`/op/step/${step.id}/close`}
+                      style="display:flex;gap:10px;align-items:center"
+                      onsubmit={`return confirm(${JSON.stringify(`Close ${mo.order_no}? Katana will add ${fmtNum(qty, 2)} ${pu} to stock and use the ingredients exactly as the recipe says.`)})`}
+                    >
+                      {hidden}
+                      {productTracked && (
+                        <label class="kbatch" style="flex:none;font-size:14px">
+                          Batch code
+                          <input name="batch" value={todayBatchCode()} required maxlength={40} style="width:120px" />
+                        </label>
+                      )}
+                      <button class="kbtn teal" type="submit" style="flex:1;height:60px;font-size:18px;display:flex;align-items:center;justify-content:center;gap:10px">
+                        <Tick /> Done as recipe
+                      </button>
+                    </form>
+                  )
                 ) : (
                   <form method="post" action={`/op/step/${step.id}/done`}>
                     {hidden}
@@ -659,7 +744,7 @@ const em=document.querySelector('[data-edit-method]');if(em)em.addEventListener(
 // pause asks for a reason
 const ask=document.querySelector('[data-ask-reason]');if(ask)ask.addEventListener('click',()=>{const f=document.querySelector('[data-reasons]');f.hidden=!f.hidden});
 // labels: tick a type, set copies, print
-const lf=document.querySelector('[data-labels]');if(lf){const pb=lf.querySelector('[data-print]');
+const lf=document.querySelector('[data-labels]');if(lf){lf.addEventListener('submit',()=>{const b=document.querySelector('#closeform [name=batch]');if(b)lf.querySelector('[data-label-batch]').value=b.value});const pb=lf.querySelector('[data-print]');
   const sum=()=>{let t=0;lf.querySelectorAll('.klab').forEach(r=>{const on=r.querySelector('[data-box]').classList.contains('on'),q=Number(r.querySelector('[data-q]').textContent)||0;r.querySelector('[data-n]').value=on?q:0;if(on)t+=q});pb.textContent='Print '+t+' label'+(t===1?'':'s');pb.disabled=!t};
   lf.querySelectorAll('.klab').forEach(r=>{const b=r.querySelector('[data-box]'),q=r.querySelector('[data-q]');
     b.addEventListener('click',()=>{b.classList.toggle('on');b.setAttribute('aria-pressed',b.classList.contains('on'));sum()});

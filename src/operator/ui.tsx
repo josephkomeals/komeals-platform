@@ -68,6 +68,9 @@ body.k a{color:var(--k-teal)}body.k a:hover{color:var(--k-teal-dark)}
 .krh{padding:14px 18px 10px;border-bottom:1px solid var(--k-line)}
 .kcols{display:flex;gap:12px;margin-top:10px;font-size:11px;font-weight:700;color:var(--k-muted);text-transform:uppercase;letter-spacing:.05em}
 .king{display:flex;align-items:center;gap:10px;padding:5px 18px;border-bottom:1px solid var(--k-line2)}
+.king.missing{background:var(--k-red-soft)}.king.missing .iname{color:var(--k-red)}
+.kbatch{display:flex;align-items:center;gap:6px;margin-top:4px;font-size:12px;font-weight:700;color:var(--k-ink2)}
+.kbatch select,.kbatch input{height:34px;border:2px solid var(--k-orange);border-radius:8px;padding:0 8px;font:inherit;font-size:14px;background:#fff}
 .king.ticked .iname{text-decoration:line-through;color:var(--k-muted)}
 .iname{font-size:13px;line-height:1.2;font-weight:600;color:var(--k-ink2)}
 .ubtns{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
