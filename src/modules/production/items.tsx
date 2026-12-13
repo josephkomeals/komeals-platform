@@ -60,7 +60,10 @@ export function orderedSeq<T extends { rank?: number }, S extends { rank?: numbe
 /** The Production form's rows as typed (so a form with a mistake comes back as it was). */
 type DraftTask = { rank: string; name: string; who: string; setup: string; min: string; per: string; del: boolean; saved: boolean };
 type DraftStep = { rank: string; machine: string; qty: string; min: string; note: string; del: boolean; saved: boolean };
-type Draft = { kosher: string; notes: string; tasks: DraftTask[]; steps: DraftStep[] };
+type Draft = { kosher: string; notes: string; batch: string; tasks: DraftTask[]; steps: DraftStep[] };
+
+/** The item's usual batch size: saved on the item, else the "per" amount its tasks were entered with. */
+const batchOf = (prod: { batch_qty?: number | null } | null, tasks: Task[]) => (prod?.batch_qty && prod.batch_qty > 0 ? prod.batch_qty : tasks[0]?.per_qty ?? null);
 const hm = (min: number) => {
   const m = Math.round(min);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
@@ -230,7 +233,7 @@ async function loadItem(db: D1Database, id: number) {
   const prod = await db
     .prepare('SELECT p.*, u.name AS by_name FROM item_production p LEFT JOIN users u ON u.id = p.updated_by WHERE p.item_id = ?')
     .bind(id)
-    .first<{ notes: string | null; kosher: string | null; updated_at: string; by_name: string | null }>();
+    .first<{ notes: string | null; kosher: string | null; batch_qty?: number | null; updated_at: string; by_name: string | null }>();
   const tasks = (await db.prepare('SELECT * FROM item_tasks WHERE item_id = ? ORDER BY rank').bind(id).all<Task>()).results;
   const steps = (await db.prepare('SELECT * FROM item_steps WHERE item_id = ? ORDER BY rank').bind(id).all<Step>()).results;
   return { item, prod, tasks, steps };
@@ -246,8 +249,10 @@ async function itemPage(c: Context<AppEnv>, again?: { err: string; draft: Draft 
   if (!data) return c.redirect(withMsg('/items', 'That item no longer exists.', false));
   const { item, prod, tasks, steps } = data;
   const canEdit = user.role !== 'operator';
-  const edit = canEdit ? (again ? '1' : c.req.query('edit') ?? '') : '';
-  const wanted = (again ? 'production' : c.req.query('tab') ?? (edit === '1' ? 'production' : 'info')) as Tab;
+  // Production lives on the Item info tab, under Units. Old links (?tab=production&edit=1) still work.
+  const oldProd = c.req.query('tab') === 'production';
+  const edit = canEdit ? (again ? 'production' : oldProd && c.req.query('edit') === '1' ? 'production' : c.req.query('edit') ?? '') : '';
+  const wanted = (oldProd || again ? 'info' : c.req.query('tab') ?? 'info') as Tab;
   const tab: Tab = tabsFor(item).some((t) => t.key === wanted) ? wanted : 'info';
   const q = (c.req.query('q') ?? '').trim();
   const kind = c.req.query('kind') ?? '';
@@ -259,23 +264,24 @@ async function itemPage(c: Context<AppEnv>, again?: { err: string; draft: Draft 
     ? null
     : tab === 'info'
       ? `/items/${id}?edit=units#units`
-      : tab === 'production'
-        ? `/items/${id}?tab=production&edit=1`
-        : tab === 'nutrition'
+      : tab === 'nutrition'
           ? `/items/${id}?tab=nutrition&edit=1`
           : null;
 
   let body;
-  if (tab === 'production') {
-    const editing = edit === '1';
+  let production = null;
+  if (tab === 'info' && item.kind !== 'material') {
+    const editing = edit === 'production';
     const resources = await loadResources(c.env.DB, !editing);
     const byId = new Map(resources.map((r) => [r.id, r]));
     const u = unit(item);
     const tryQty = numField(c.req.query('qty'), 0) || 0;
-    body = (
+    production = (
       <section class="card" style="overflow:hidden">
         <div class="card-h">
-          <h2 style="flex:1">Production</h2>
+          <h2 style="flex:1" id="production">
+            Production
+          </h2>
           {prod && !editing && (
             <span class="muted" style="font-size:13px">
               Saved {fmtWhen(prod.updated_at)}
@@ -283,8 +289,14 @@ async function itemPage(c: Context<AppEnv>, again?: { err: string; draft: Draft 
             </span>
           )}
           {canEdit && !editing && (
-            <a class="btn ghost small" href={`/items/${id}?tab=production&edit=1`}>
-              {prod ? 'Edit' : 'Add production info'}
+            <a class="icon-btn" href={`/items/${id}?edit=production#production`} title={prod ? 'Edit production info' : 'Add production info'}>
+              {prod ? (
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4" />
+                </svg>
+              ) : (
+                'Add'
+              )}
             </a>
           )}
         </div>
@@ -292,12 +304,12 @@ async function itemPage(c: Context<AppEnv>, again?: { err: string; draft: Draft 
           <ProductionForm
             id={id}
             unit={u}
-            draft={again?.draft ?? draftFromSaved(tasks, steps, prod?.notes ?? '', prod?.kosher ?? '')}
+            draft={again?.draft ?? draftFromSaved(tasks, steps, prod?.notes ?? '', prod?.kosher ?? '', batchOf(prod, tasks))}
             people={resources.filter((r) => r.kind === 'person')}
             machines={resources.filter((r) => r.kind === 'machine')}
           />
         ) : prod ? (
-          <ProductionView unit={u} tasks={tasks} steps={steps} notes={prod.notes} kosher={prod.kosher} byId={byId} tryQty={tryQty} id={id} />
+          <ProductionView unit={u} tasks={tasks} steps={steps} notes={prod.notes} kosher={prod.kosher} byId={byId} tryQty={tryQty || batchOf(prod, tasks) || 0} batch={batchOf(prod, tasks)} id={id} />
         ) : (
           <p class="card-b muted">
             No production info yet.{' '}
@@ -306,7 +318,8 @@ async function itemPage(c: Context<AppEnv>, again?: { err: string; draft: Draft 
         )}
       </section>
     );
-  } else if (tab === 'nutrition') {
+  }
+  if (tab === 'nutrition') {
     body = <NutritionTab db={c.env.DB} itemId={id} canEdit={canEdit} editing={edit === '1'} />;
   } else if (tab === 'transactions') {
     body = (
@@ -328,6 +341,7 @@ async function itemPage(c: Context<AppEnv>, again?: { err: string; draft: Draft 
         apiKey={c.env.KATANA_API_KEY}
         units={<UnitsSection db={c.env.DB} item={item} canEdit={canEdit} editing={edit === 'units'} check={c.req.query('check')} />}
         editingUnits={edit === 'units'}
+        production={production}
       />
     );
   }
@@ -357,6 +371,7 @@ function ProductionView(props: {
   kosher: string | null;
   byId: Map<number, Resource>;
   tryQty: number;
+  batch: number | null;
 }) {
   const { unit: u, tryQty: q } = props;
   const name = (rid: number | null) => (rid ? props.byId.get(rid)?.name ?? 'Removed' : null);
@@ -375,8 +390,8 @@ function ProductionView(props: {
             {props.kosher ? `Only goes in ${kosherLabel(props.kosher)} machines.` : 'Set Pareve or Meaty so the planner knows which machines it can use.'}
           </span>
         </span>
-        <form class="row" method="get" action={`/items/${props.id}`}>
-          <input type="hidden" name="tab" value="production" />
+        <span class="muted">Batch size: {props.batch ? `${fmtNum(props.batch)} ${u}` : 'not set'}</span>
+        <form class="row" method="get" action={`/items/${props.id}#production`}>
           <label>
             Work it out for
             <span class="row" style="gap:6px;align-items:center">
@@ -416,7 +431,11 @@ function ProductionView(props: {
                     <td>
                       {t.setup_min ? `${fmtNum(t.setup_min)} min setup` : ''}
                       {t.setup_min && t.minutes ? ' + ' : ''}
-                      {t.minutes ? `${fmtNum(t.minutes)} min per ${fmtNum(t.per_qty)} ${u}` : ''}
+                      {t.minutes
+                        ? props.batch
+                          ? `${fmtNum((t.minutes * props.batch) / (t.per_qty || 1))} min per batch`
+                          : `${fmtNum(t.minutes)} min per ${fmtNum(t.per_qty)} ${u}`
+                        : ''}
                       {!t.setup_min && !t.minutes ? <span class="muted">No time set</span> : ''}
                     </td>
                     {q > 0 && <td>{hm(taskMin(t))}</td>}
@@ -474,13 +493,23 @@ const BLANK_TASKS = 3;
 const BLANK_STEPS = 2;
 
 /** Saved rows as form rows, numbered in their shared order, plus blank rows to add more. */
-function draftFromSaved(tasks: Task[], steps: Step[], notes: string, kosher: string): Draft {
+function draftFromSaved(tasks: Task[], steps: Step[], notes: string, kosher: string, batch: number | null): Draft {
   const seq = orderedSeq(tasks, steps);
   const dTasks: DraftTask[] = [];
   const dSteps: DraftStep[] = [];
   seq.forEach((x, i) => {
     if (x.kind === 'task')
-      dTasks.push({ rank: String(i + 1), name: x.t.name, who: x.t.resource_id ? String(x.t.resource_id) : '', setup: String(x.t.setup_min), min: String(x.t.minutes), per: String(x.t.per_qty), del: false, saved: true });
+      dTasks.push({
+        rank: String(i + 1),
+        name: x.t.name,
+        who: x.t.resource_id ? String(x.t.resource_id) : '',
+        setup: String(x.t.setup_min),
+        // shown per batch
+        min: String(batch && x.t.per_qty ? Number(((x.t.minutes * batch) / x.t.per_qty).toFixed(2)) : x.t.minutes),
+        per: '',
+        del: false,
+        saved: true,
+      });
     else
       dSteps.push({
         rank: String(i + 1),
@@ -495,7 +524,7 @@ function draftFromSaved(tasks: Task[], steps: Step[], notes: string, kosher: str
   let next = seq.length;
   for (let i = 0; i < BLANK_TASKS; i++) dTasks.push({ rank: String(++next), name: '', who: '', setup: '', min: '', per: '', del: false, saved: false });
   for (let i = 0; i < BLANK_STEPS; i++) dSteps.push({ rank: String(++next), machine: '', qty: '', min: '', note: '', del: false, saved: false });
-  return { kosher, notes, tasks: dTasks, steps: dSteps };
+  return { kosher, notes, batch: batch ? String(batch) : '', tasks: dTasks, steps: dSteps };
 }
 
 /** The form exactly as it was posted. */
@@ -504,6 +533,7 @@ function draftFromPost(f: Record<string, unknown>, nTasks: number, nSteps: numbe
   return {
     kosher: s('kosher'),
     notes: String(f.notes ?? ''),
+    batch: s('batch'),
     tasks: Array.from({ length: nTasks }, (_, i) => ({
       rank: s(`t${i}_rank`),
       name: s(`t${i}_name`),
@@ -547,6 +577,11 @@ function ProductionForm(props: { id: number; unit: string; draft: Draft; people:
           </select>
         </label>
         <p class="muted" style="font-size:13px;margin:6px 0 0">Machine steps can only use machines of the same kind.</p>
+        <label style="max-width:260px;margin-top:12px">
+          Batch size ({u})
+          <input name="batch" value={d.batch} inputmode="decimal" placeholder="e.g. 44" style="width:120px" />
+        </label>
+        <p class="muted" style="font-size:13px;margin:6px 0 0">Task times below are for one batch of this size. The planner scales them to each order.</p>
         <p class="muted" style="font-size:13px;margin:10px 0 0">
           <b>Order</b> is shared by tasks and machine steps, so a task can come after a machine. For example: Prep 1, iCombi 2, Blast chiller 3, Break up 4.
           Tasks before the first machine are split into the same batches as its loads, so the oven can start as soon as the first batch is prepped.
@@ -554,7 +589,7 @@ function ProductionForm(props: { id: number; unit: string; draft: Draft; people:
       </div>
       <div class="card-h" style="border-top:1px solid var(--line)">
         <h2>Tasks (people)</h2>
-        <span class="muted" style="font-size:13px">Time = setup once + minutes per amount. Leave a row blank to skip it.</span>
+        <span class="muted" style="font-size:13px">Time = setup once + minutes for one batch. Leave a row blank to skip it.</span>
       </div>
       <table>
         <thead>
@@ -563,8 +598,7 @@ function ProductionForm(props: { id: number; unit: string; draft: Draft; people:
             <th>Task</th>
             <th>Who</th>
             <th>Setup (min)</th>
-            <th>Minutes</th>
-            <th>Per ({u})</th>
+            <th>Minutes per batch</th>
             <th>Remove</th>
           </tr>
         </thead>
@@ -594,9 +628,6 @@ function ProductionForm(props: { id: number; unit: string; draft: Draft; people:
               </td>
               <td>
                 <input name={`t${i}_min`} value={t.min} inputmode="decimal" style={small} />
-              </td>
-              <td>
-                <input name={`t${i}_per`} value={t.per} inputmode="decimal" placeholder="100" style={small} />
               </td>
               <td>{t.saved && <input type="checkbox" name={`t${i}_del`} value="1" checked={t.del} style="height:auto" />}</td>
             </tr>
@@ -667,7 +698,7 @@ function ProductionForm(props: { id: number; unit: string; draft: Draft; people:
           <button class="btn" type="submit">
             Save
           </button>
-          <a class="btn ghost" href={`/items/${props.id}?tab=production`}>
+          <a class="btn ghost" href={`/items/${props.id}#production`}>
             Cancel
           </a>
         </div>
@@ -680,7 +711,6 @@ function ProductionForm(props: { id: number; unit: string; draft: Draft; people:
 
 itemRoutes.post('/:id{[0-9]+}/production', async (c) => {
   const id = Number(c.req.param('id'));
-  const back = `/items/${id}?tab=production&edit=1`;
   const data = await loadItem(c.env.DB, id);
   if (!data) return c.redirect(withMsg('/items', 'That item no longer exists.', false));
   const f = await c.req.parseBody();
@@ -694,6 +724,7 @@ itemRoutes.post('/:id{[0-9]+}/production', async (c) => {
 
   const kosher = s('kosher');
   if (!isKosher(kosher)) return fail('Say whether this item is Pareve or Meaty.');
+  const batch = numField(f.batch, NaN);
 
   const tasks: (Task & { rank: number })[] = [];
   for (let i = 0; i < nTasks; i++) {
@@ -702,9 +733,9 @@ itemRoutes.post('/:id{[0-9]+}/production', async (c) => {
     const who = s(`t${i}_who`) ? Number(s(`t${i}_who`)) : null;
     const setup = numField(f[`t${i}_setup`]);
     const minutes = numField(f[`t${i}_min`]);
-    const per = numField(f[`t${i}_per`], 100);
-    if ([setup, minutes, per].some(Number.isNaN)) return fail(`Task "${name}": times must be numbers.`);
-    if (per <= 0) return fail(`Task "${name}": "per" must be more than 0.`);
+    if ([setup, minutes].some(Number.isNaN)) return fail(`Task "${name}": times must be numbers.`);
+    if (minutes > 0 && !(batch > 0)) return fail(`Enter the batch size (${unit(data.item)}) so the task times can be worked out.`);
+    const per = batch > 0 ? batch : 1;
     if (who !== null && byId.get(who)?.kind !== 'person') return fail(`Task "${name}": pick a person.`);
     tasks.push({ rank: numField(f[`t${i}_rank`], i + 1) || i + 1, name, resource_id: who, setup_min: setup, minutes, per_qty: per });
   }
@@ -777,7 +808,9 @@ itemRoutes.post('/:id{[0-9]+}/production', async (c) => {
   await audit(db, userId, 'item_production', id, data.prod ? 'update' : 'create', {
     item: data.item.name,
     before: data.prod ? { notes: data.prod.notes, kosher: data.prod.kosher, tasks: strip(data.tasks), steps: strip(data.steps) } : null,
-    after: { notes, kosher, tasks: strip(tasks), steps: strip(steps) },
+    after: { notes, kosher, batch: batch > 0 ? batch : null, tasks: strip(tasks), steps: strip(steps) },
   });
-  return c.redirect(withMsg(`/items/${id}?tab=production`, 'Production info saved.'));
+  // Batch size (needs database update 0012; task times are stored per batch size either way).
+  await db.prepare('UPDATE item_production SET batch_qty = ? WHERE item_id = ?').bind(batch > 0 ? batch : null, id).run().catch(() => undefined);
+  return c.redirect(`${withMsg(`/items/${id}`, 'Production info saved.')}#production`);
 });

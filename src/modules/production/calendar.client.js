@@ -177,7 +177,7 @@
             <div class="ord-h"><b>${esc(d.name)}</b><span class="small">${esc(d.order_no)} · ${num(d.qty, 2)} ${esc(d.uom)} · due ${esc(d.dueLabel)}</span>
             ${hasWork ? `<span class="pill ${late ? 'red' : 'green'}">${late ? 'Late: ready ' + clock(finish) : 'Ready ' + clock(finish)}</span>` : '<span class="pill">No times yet</span>'}</div>
             <ol class="seq">${d.nodes.map((id) => { const n = nodes[id]; const sum = stepSummary(n);
-              return `<li class="mo ${id === d.id ? 'fin' : ''}"><span class="no">${esc(short(n.order_no))}</span><div><div>${n.itemId ? `<a href="/items/${n.itemId}?tab=production">${esc(n.name)}</a>` : esc(n.name)}</div><div class="small">${num(n.qty, 2)} ${esc(n.uom)} · ${sum || '<span class="warn">no times yet</span>'}${n.source === 'katana' ? ' · <span title="No Production info on this item yet, so Katana\'s job times are used">Katana times</span>' : ''}</div></div></li>`; }).join('')}</ol>
+              return `<li class="mo ${id === d.id ? 'fin' : ''}"><span class="no">${esc(short(n.order_no))}</span><div><div>${n.itemId ? `<a href="/items/${n.itemId}#production">${esc(n.name)}</a>` : esc(n.name)}</div><div class="small">${num(n.qty, 2)} ${esc(n.uom)} · ${sum || '<span class="warn">no times yet</span>'}${n.source === 'katana' ? ' · <span title="No Production info on this item yet, so Katana\'s job times are used">Katana times</span>' : ''}</div></div></li>`; }).join('')}</ol>
           </div>`).join('')}
           <p class="note">Each sub-recipe is prepped, then cooked and chilled load by load, before the dish it goes into. Loads and times come from each item’s Production tab; items without one use Katana’s job times.</p>
         </aside>`}
