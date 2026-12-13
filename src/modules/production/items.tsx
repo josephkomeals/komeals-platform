@@ -2,7 +2,7 @@
 // Katana stays the source for name, SKU and unit. Who does what, which machine and how long live only here,
 // linked to the Katana item by its variant id.
 
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { Shell } from '../../shared/layout';
 import { audit } from '../../shared/auth';
 import type { AppEnv } from '../../shared/types';
@@ -32,9 +32,10 @@ export type Item = {
   unit_mode?: string | null; // 'auto' | 'fixed' (missing until database update 0009)
   synced_at: string;
 };
-type Task = { id?: number; name: string; resource_id: number | null; setup_min: number; minutes: number; per_qty: number };
+type Task = { id?: number; rank?: number; name: string; resource_id: number | null; setup_min: number; minutes: number; per_qty: number };
 type Step = {
   id?: number;
+  rank?: number;
   machine_type: string;
   resource_id: number | null;
   qty_per_cycle: number;
@@ -43,6 +44,23 @@ type Step = {
 };
 
 const unit = (it: Item) => it.uom || 'pcs';
+
+/** Tasks and machine steps share one order (Prep 1, iCombi 2, Blast chiller 3, Break up 4).
+ *  Rows saved before they shared it have overlapping numbers: then tasks come first, then machine steps. */
+export function orderedSeq<T extends { rank?: number }, S extends { rank?: number }>(tasks: T[], steps: S[]) {
+  const all = [...tasks.map((t) => ({ kind: 'task' as const, rank: t.rank ?? 0, t })), ...steps.map((st) => ({ kind: 'step' as const, rank: st.rank ?? 0, st }))];
+  const ranks = all.map((x) => x.rank);
+  const legacy = new Set(ranks).size !== ranks.length;
+  return all
+    .map((x, i) => ({ ...x, sortKey: legacy ? i : x.rank }))
+    .sort((a, b) => a.sortKey - b.sortKey)
+    .map(({ sortKey: _s, ...x }) => x) as ({ kind: 'task'; rank: number; t: T } | { kind: 'step'; rank: number; st: S })[];
+}
+
+/** The Production form's rows as typed (so a form with a mistake comes back as it was). */
+type DraftTask = { rank: string; name: string; who: string; setup: string; min: string; per: string; del: boolean; saved: boolean };
+type DraftStep = { rank: string; machine: string; qty: string; min: string; note: string; del: boolean; saved: boolean };
+type Draft = { kosher: string; notes: string; tasks: DraftTask[]; steps: DraftStep[] };
 const hm = (min: number) => {
   const m = Math.round(min);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
@@ -218,15 +236,18 @@ async function loadItem(db: D1Database, id: number) {
   return { item, prod, tasks, steps };
 }
 
-itemRoutes.get('/:id{[0-9]+}', async (c) => {
+itemRoutes.get('/:id{[0-9]+}', (c) => itemPage(c));
+
+/** The item page. `again` re-shows the Production form with what was typed and the problem, instead of losing it. */
+async function itemPage(c: Context<AppEnv>, again?: { err: string; draft: Draft }) {
   const user = c.get('user')!;
   const id = Number(c.req.param('id'));
   const data = await loadItem(c.env.DB, id);
   if (!data) return c.redirect(withMsg('/items', 'That item no longer exists.', false));
   const { item, prod, tasks, steps } = data;
   const canEdit = user.role !== 'operator';
-  const edit = canEdit ? c.req.query('edit') ?? '' : '';
-  const wanted = (c.req.query('tab') ?? (edit === '1' ? 'production' : 'info')) as Tab;
+  const edit = canEdit ? (again ? '1' : c.req.query('edit') ?? '') : '';
+  const wanted = (again ? 'production' : c.req.query('tab') ?? (edit === '1' ? 'production' : 'info')) as Tab;
   const tab: Tab = tabsFor(item).some((t) => t.key === wanted) ? wanted : 'info';
   const q = (c.req.query('q') ?? '').trim();
   const kind = c.req.query('kind') ?? '';
@@ -271,10 +292,7 @@ itemRoutes.get('/:id{[0-9]+}', async (c) => {
           <ProductionForm
             id={id}
             unit={u}
-            tasks={tasks}
-            steps={steps}
-            notes={prod?.notes ?? ''}
-            kosher={prod?.kosher ?? null}
+            draft={again?.draft ?? draftFromSaved(tasks, steps, prod?.notes ?? '', prod?.kosher ?? '')}
             people={resources.filter((r) => r.kind === 'person')}
             machines={resources.filter((r) => r.kind === 'machine')}
           />
@@ -321,14 +339,14 @@ itemRoutes.get('/:id{[0-9]+}', async (c) => {
         <div class="detail">
           <ItemHeader item={item} tab={tab} kosher={item.kind === 'material' ? null : prod?.kosher ?? null} editHref={editHref} listQuery={listQuery} />
           <div class="tab-b">
-            <Flash msg={c.req.query('msg')} err={c.req.query('err')} />
+            <Flash msg={again ? undefined : c.req.query('msg')} err={again?.err ?? c.req.query('err')} />
             {body}
           </div>
         </div>
       </div>
     </Shell>,
   );
-});
+}
 
 function ProductionView(props: {
   id: number;
@@ -372,69 +390,54 @@ function ProductionView(props: {
         </form>
       </div>
       <div class="card-h" style="border-top:1px solid var(--line)">
-        <h2>Tasks, in order</h2>
+        <h2>Steps, in order</h2>
+        <span class="muted" style="font-size:13px">Tasks before the first machine are done in the same batches as its loads.</span>
       </div>
-      {props.tasks.length ? (
+      {props.tasks.length + props.steps.length ? (
         <table>
           <thead>
             <tr>
               <th>#</th>
-              <th>Task</th>
-              <th>Who</th>
+              <th>Step</th>
+              <th>Who or which machine</th>
               <th>Time</th>
               {q > 0 && <th>For {fmtNum(q)} {u}</th>}
             </tr>
           </thead>
           <tbody>
-            {props.tasks.map((t, i) => (
-              <tr>
-                <td>{i + 1}</td>
-                <td>{t.name}</td>
-                <td>{name(t.resource_id) ?? <span class="muted">Anyone free</span>}</td>
-                <td>
-                  {t.setup_min ? `${fmtNum(t.setup_min)} min setup` : ''}
-                  {t.setup_min && t.minutes ? ' + ' : ''}
-                  {t.minutes ? `${fmtNum(t.minutes)} min per ${fmtNum(t.per_qty)} ${u}` : ''}
-                  {!t.setup_min && !t.minutes ? <span class="muted">No time set</span> : ''}
-                </td>
-                {q > 0 && <td>{hm(taskMin(t))}</td>}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : (
-        <p class="card-b muted">No tasks.</p>
-      )}
-      <div class="card-h" style="border-top:1px solid var(--line)">
-        <h2>Machine steps, in order</h2>
-      </div>
-      {props.steps.length ? (
-        <table>
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Machine</th>
-              <th>One load</th>
-              <th>Time per load</th>
-              {q > 0 && <th>For {fmtNum(q)} {u}</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {props.steps.map((s, i) => {
-              const n = cycles(s);
-              const fill = lastFill(s);
+            {orderedSeq(props.tasks, props.steps).map((x, i) => {
+              if (x.kind === 'task') {
+                const t = x.t;
+                return (
+                  <tr>
+                    <td>{i + 1}</td>
+                    <td>{t.name}</td>
+                    <td>{name(t.resource_id) ?? <span class="muted">Anyone free</span>}</td>
+                    <td>
+                      {t.setup_min ? `${fmtNum(t.setup_min)} min setup` : ''}
+                      {t.setup_min && t.minutes ? ' + ' : ''}
+                      {t.minutes ? `${fmtNum(t.minutes)} min per ${fmtNum(t.per_qty)} ${u}` : ''}
+                      {!t.setup_min && !t.minutes ? <span class="muted">No time set</span> : ''}
+                    </td>
+                    {q > 0 && <td>{hm(taskMin(t))}</td>}
+                  </tr>
+                );
+              }
+              const st = x.st;
+              const n = cycles(st);
+              const fill = lastFill(st);
               return (
                 <tr>
                   <td>{i + 1}</td>
-                  <td>{name(s.resource_id) ?? `Any ${props.kosher ? kosherLabel(props.kosher) + ' ' : ''}${s.machine_type}`}</td>
                   <td>
-                    {fmtNum(s.qty_per_cycle)} {u}
-                    {s.load_note && <span class="muted"> ({s.load_note})</span>}
+                    {st.machine_type} · {fmtNum(st.qty_per_cycle)} {u} a load
+                    {st.load_note && <span class="muted"> ({st.load_note})</span>}
                   </td>
-                  <td>{hm(s.minutes_per_cycle)}</td>
+                  <td>{name(st.resource_id) ?? `Any ${props.kosher ? kosherLabel(props.kosher) + ' ' : ''}${st.machine_type}`}</td>
+                  <td>{hm(st.minutes_per_cycle)} a load</td>
                   {q > 0 && (
                     <td>
-                      {n} load{n === 1 ? '' : 's'}, {hm(n * s.minutes_per_cycle)}
+                      {n} load{n === 1 ? '' : 's'}, {hm(n * st.minutes_per_cycle)}
                       {n > 0 && fill < 0.6 && (
                         <>
                           {' '}
@@ -449,7 +452,7 @@ function ProductionView(props: {
           </tbody>
         </table>
       ) : (
-        <p class="card-b muted">No machine steps.</p>
+        <p class="card-b muted">No steps yet.</p>
       )}
       {q > 0 && (
         <p class="card-b" style="border-top:1px solid var(--line)">
@@ -470,38 +473,87 @@ function ProductionView(props: {
 const BLANK_TASKS = 3;
 const BLANK_STEPS = 2;
 
-function ProductionForm(props: {
-  id: number;
-  unit: string;
-  tasks: Task[];
-  steps: Step[];
-  notes: string;
-  kosher: string | null;
-  people: Resource[];
-  machines: Resource[];
-}) {
+/** Saved rows as form rows, numbered in their shared order, plus blank rows to add more. */
+function draftFromSaved(tasks: Task[], steps: Step[], notes: string, kosher: string): Draft {
+  const seq = orderedSeq(tasks, steps);
+  const dTasks: DraftTask[] = [];
+  const dSteps: DraftStep[] = [];
+  seq.forEach((x, i) => {
+    if (x.kind === 'task')
+      dTasks.push({ rank: String(i + 1), name: x.t.name, who: x.t.resource_id ? String(x.t.resource_id) : '', setup: String(x.t.setup_min), min: String(x.t.minutes), per: String(x.t.per_qty), del: false, saved: true });
+    else
+      dSteps.push({
+        rank: String(i + 1),
+        machine: x.st.resource_id ? `res:${x.st.resource_id}` : `type:${x.st.machine_type}`,
+        qty: String(x.st.qty_per_cycle),
+        min: String(x.st.minutes_per_cycle),
+        note: x.st.load_note ?? '',
+        del: false,
+        saved: true,
+      });
+  });
+  let next = seq.length;
+  for (let i = 0; i < BLANK_TASKS; i++) dTasks.push({ rank: String(++next), name: '', who: '', setup: '', min: '', per: '', del: false, saved: false });
+  for (let i = 0; i < BLANK_STEPS; i++) dSteps.push({ rank: String(++next), machine: '', qty: '', min: '', note: '', del: false, saved: false });
+  return { kosher, notes, tasks: dTasks, steps: dSteps };
+}
+
+/** The form exactly as it was posted. */
+function draftFromPost(f: Record<string, unknown>, nTasks: number, nSteps: number): Draft {
+  const s = (k: string) => String(f[k] ?? '').trim();
+  return {
+    kosher: s('kosher'),
+    notes: String(f.notes ?? ''),
+    tasks: Array.from({ length: nTasks }, (_, i) => ({
+      rank: s(`t${i}_rank`),
+      name: s(`t${i}_name`),
+      who: s(`t${i}_who`),
+      setup: s(`t${i}_setup`),
+      min: s(`t${i}_min`),
+      per: s(`t${i}_per`),
+      del: !!f[`t${i}_del`],
+      saved: s(`t${i}_saved`) === '1',
+    })),
+    steps: Array.from({ length: nSteps }, (_, i) => ({
+      rank: s(`s${i}_rank`),
+      machine: s(`s${i}_machine`),
+      qty: s(`s${i}_qty`),
+      min: s(`s${i}_min`),
+      note: s(`s${i}_note`),
+      del: !!f[`s${i}_del`],
+      saved: s(`s${i}_saved`) === '1',
+    })),
+  };
+}
+
+function ProductionForm(props: { id: number; unit: string; draft: Draft; people: Resource[]; machines: Resource[] }) {
   const u = props.unit;
-  const tasks: (Task | null)[] = [...props.tasks, ...Array(BLANK_TASKS).fill(null)];
-  const steps: (Step | null)[] = [...props.steps, ...Array(BLANK_STEPS).fill(null)];
+  const d = props.draft;
   const small = 'width:90px';
   return (
     <form method="post" action={`/items/${props.id}/production`}>
+      <input type="hidden" name="n_tasks" value={String(d.tasks.length)} />
+      <input type="hidden" name="n_steps" value={String(d.steps.length)} />
       <div class="card-b">
         <label style="max-width:260px">
           Pareve or Meaty
           <select name="kosher">
             <option value="">Pick one</option>
             {KOSHER.map((k) => (
-              <option value={k} selected={props.kosher === k}>
+              <option value={k} selected={d.kosher === k}>
                 {kosherLabel(k)}
               </option>
             ))}
           </select>
         </label>
         <p class="muted" style="font-size:13px;margin:6px 0 0">Machine steps can only use machines of the same kind.</p>
+        <p class="muted" style="font-size:13px;margin:10px 0 0">
+          <b>Order</b> is shared by tasks and machine steps, so a task can come after a machine. For example: Prep 1, iCombi 2, Blast chiller 3, Break up 4.
+          Tasks before the first machine are split into the same batches as its loads, so the oven can start as soon as the first batch is prepped.
+        </p>
       </div>
       <div class="card-h" style="border-top:1px solid var(--line)">
-        <h2>Tasks, in order</h2>
+        <h2>Tasks (people)</h2>
         <span class="muted" style="font-size:13px">Time = setup once + minutes per amount. Leave a row blank to skip it.</span>
       </div>
       <table>
@@ -517,19 +569,20 @@ function ProductionForm(props: {
           </tr>
         </thead>
         <tbody>
-          {tasks.map((t, i) => (
+          {d.tasks.map((t, i) => (
             <tr>
               <td>
-                <input name={`t${i}_rank`} value={String(i + 1)} inputmode="numeric" style="width:60px" />
+                <input type="hidden" name={`t${i}_saved`} value={t.saved ? '1' : ''} />
+                <input name={`t${i}_rank`} value={t.rank} inputmode="numeric" style="width:60px" />
               </td>
               <td>
-                <input name={`t${i}_name`} value={t?.name ?? ''} maxlength={60} placeholder={t ? '' : 'e.g. Prep'} />
+                <input name={`t${i}_name`} value={t.name} maxlength={60} placeholder={t.saved ? '' : 'e.g. Prep'} />
               </td>
               <td>
                 <select name={`t${i}_who`}>
                   <option value="">Anyone free</option>
                   {props.people.map((p) => (
-                    <option value={String(p.id)} selected={t?.resource_id === p.id}>
+                    <option value={String(p.id)} selected={t.who === String(p.id)}>
                       {p.name}
                       {p.active ? '' : ' (inactive)'}
                     </option>
@@ -537,21 +590,21 @@ function ProductionForm(props: {
                 </select>
               </td>
               <td>
-                <input name={`t${i}_setup`} value={t ? String(t.setup_min) : ''} inputmode="decimal" style={small} />
+                <input name={`t${i}_setup`} value={t.setup} inputmode="decimal" style={small} />
               </td>
               <td>
-                <input name={`t${i}_min`} value={t ? String(t.minutes) : ''} inputmode="decimal" style={small} />
+                <input name={`t${i}_min`} value={t.min} inputmode="decimal" style={small} />
               </td>
               <td>
-                <input name={`t${i}_per`} value={t ? String(t.per_qty) : ''} inputmode="decimal" placeholder="100" style={small} />
+                <input name={`t${i}_per`} value={t.per} inputmode="decimal" placeholder="100" style={small} />
               </td>
-              <td>{t && <input type="checkbox" name={`t${i}_del`} value="1" style="height:auto" />}</td>
+              <td>{t.saved && <input type="checkbox" name={`t${i}_del`} value="1" checked={t.del} style="height:auto" />}</td>
             </tr>
           ))}
         </tbody>
       </table>
       <div class="card-h" style="border-top:1px solid var(--line)">
-        <h2>Machine steps, in order</h2>
+        <h2>Machine steps</h2>
         <span class="muted" style="font-size:13px">One load = how much fits in one cycle. The planner splits a batch into loads.</span>
       </div>
       <table>
@@ -566,21 +619,22 @@ function ProductionForm(props: {
           </tr>
         </thead>
         <tbody>
-          {steps.map((s, i) => (
+          {d.steps.map((st, i) => (
             <tr>
               <td>
-                <input name={`s${i}_rank`} value={String(i + 1)} inputmode="numeric" style="width:60px" />
+                <input type="hidden" name={`s${i}_saved`} value={st.saved ? '1' : ''} />
+                <input name={`s${i}_rank`} value={st.rank} inputmode="numeric" style="width:60px" />
               </td>
               <td>
                 <select name={`s${i}_machine`}>
-                  <option value="">{s ? '' : 'Pick a machine'}</option>
+                  <option value="">{st.saved ? '' : 'Pick a machine'}</option>
                   {MACHINE_TYPES.map((t) => (
-                    <option value={`type:${t}`} selected={!!s && !s.resource_id && s.machine_type === t}>
+                    <option value={`type:${t}`} selected={st.machine === `type:${t}`}>
                       Any {t}
                     </option>
                   ))}
                   {props.machines.map((m) => (
-                    <option value={`res:${m.id}`} selected={s?.resource_id === m.id}>
+                    <option value={`res:${m.id}`} selected={st.machine === `res:${m.id}`}>
                       {m.name} ({kosherLabel(m.kosher)})
                       {m.active ? '' : ' (inactive)'}
                     </option>
@@ -588,15 +642,15 @@ function ProductionForm(props: {
                 </select>
               </td>
               <td>
-                <input name={`s${i}_qty`} value={s ? String(s.qty_per_cycle) : ''} inputmode="decimal" style={small} />
+                <input name={`s${i}_qty`} value={st.qty} inputmode="decimal" style={small} />
               </td>
               <td>
-                <input name={`s${i}_min`} value={s ? String(s.minutes_per_cycle) : ''} inputmode="decimal" style={small} />
+                <input name={`s${i}_min`} value={st.min} inputmode="decimal" style={small} />
               </td>
               <td>
-                <input name={`s${i}_note`} value={s?.load_note ?? ''} maxlength={80} placeholder="15 trays × 16 slices" />
+                <input name={`s${i}_note`} value={st.note} maxlength={80} placeholder="15 trays × 16 slices" />
               </td>
-              <td>{s && <input type="checkbox" name={`s${i}_del`} value="1" style="height:auto" />}</td>
+              <td>{st.saved && <input type="checkbox" name={`s${i}_del`} value="1" checked={st.del} style="height:auto" />}</td>
             </tr>
           ))}
         </tbody>
@@ -605,7 +659,7 @@ function ProductionForm(props: {
         <label>
           Notes
           <textarea name="notes" rows={3} maxlength={1000} style="font:inherit;border:1px solid var(--field);border-radius:6px;padding:8px 12px">
-            {props.notes}
+            {d.notes}
           </textarea>
         </label>
         <p class="muted" style="font-size:13px">Need more rows? Save, then click Edit again for more blank rows.</p>
@@ -633,11 +687,13 @@ itemRoutes.post('/:id{[0-9]+}/production', async (c) => {
   const s = (k: string) => String(f[k] ?? '').trim();
   const resources = await loadResources(c.env.DB, false);
   const byId = new Map(resources.map((r) => [r.id, r]));
-  const nTasks = data.tasks.length + BLANK_TASKS;
-  const nSteps = data.steps.length + BLANK_STEPS;
+  const nTasks = Math.min(200, numField(f.n_tasks, NaN) || data.tasks.length + BLANK_TASKS);
+  const nSteps = Math.min(200, numField(f.n_steps, NaN) || data.steps.length + BLANK_STEPS);
+  // On a mistake, show the form again exactly as typed, with the problem at the top.
+  const fail = (msg: string) => itemPage(c, { err: msg, draft: draftFromPost(f, nTasks, nSteps) });
 
   const kosher = s('kosher');
-  if (!isKosher(kosher)) return c.redirect(withMsg(back, 'Say whether this item is Pareve or Meaty.', false));
+  if (!isKosher(kosher)) return fail('Say whether this item is Pareve or Meaty.');
 
   const tasks: (Task & { rank: number })[] = [];
   for (let i = 0; i < nTasks; i++) {
@@ -647,9 +703,9 @@ itemRoutes.post('/:id{[0-9]+}/production', async (c) => {
     const setup = numField(f[`t${i}_setup`]);
     const minutes = numField(f[`t${i}_min`]);
     const per = numField(f[`t${i}_per`], 100);
-    if ([setup, minutes, per].some(Number.isNaN)) return c.redirect(withMsg(back, `Task "${name}": times must be numbers.`, false));
-    if (per <= 0) return c.redirect(withMsg(back, `Task "${name}": "per" must be more than 0.`, false));
-    if (who !== null && byId.get(who)?.kind !== 'person') return c.redirect(withMsg(back, `Task "${name}": pick a person.`, false));
+    if ([setup, minutes, per].some(Number.isNaN)) return fail(`Task "${name}": times must be numbers.`);
+    if (per <= 0) return fail(`Task "${name}": "per" must be more than 0.`);
+    if (who !== null && byId.get(who)?.kind !== 'person') return fail(`Task "${name}": pick a person.`);
     tasks.push({ rank: numField(f[`t${i}_rank`], i + 1) || i + 1, name, resource_id: who, setup_min: setup, minutes, per_qty: per });
   }
 
@@ -664,17 +720,15 @@ itemRoutes.post('/:id{[0-9]+}/production', async (c) => {
     if (m.startsWith('type:') && isMachineType(m.slice(5))) machineType = m.slice(5);
     else if (m.startsWith('res:')) {
       const r = byId.get(Number(m.slice(4)));
-      if (r?.kind !== 'machine' || !r.machine_type) return c.redirect(withMsg(back, `${label}: pick a machine.`, false));
+      if (r?.kind !== 'machine' || !r.machine_type) return fail(`${label}: pick a machine.`);
       if (r.kosher !== kosher)
-        return c.redirect(
-          withMsg(back, `${label}: ${r.name} is ${kosherLabel(r.kosher)}, but this item is ${kosherLabel(kosher)}. Pick a ${kosherLabel(kosher)} machine.`, false),
-        );
+        return fail(`${label}: ${r.name} is ${kosherLabel(r.kosher)}, but this item is ${kosherLabel(kosher)}. Pick a ${kosherLabel(kosher)} machine.`);
       rid = r.id;
       machineType = r.machine_type;
-    } else return c.redirect(withMsg(back, `${label}: pick a machine.`, false));
+    } else return fail(`${label}: pick a machine.`);
     const qty = numField(f[`s${i}_qty`], NaN);
     const min = numField(f[`s${i}_min`], NaN);
-    if (!(qty > 0) || !(min > 0)) return c.redirect(withMsg(back, `${label}: enter how much fits in one load and the minutes per load.`, false));
+    if (!(qty > 0) || !(min > 0)) return fail(`${label}: enter how much fits in one load and the minutes per load.`);
     steps.push({
       rank: numField(f[`s${i}_rank`], i + 1) || i + 1,
       machine_type: machineType,
@@ -684,6 +738,11 @@ itemRoutes.post('/:id{[0-9]+}/production', async (c) => {
       load_note: s(`s${i}_note`) || null,
     });
   }
+  // One shared order for tasks and machine steps: sort by the numbers typed (ties keep the form's order), then number 1, 2, 3…
+  const order = [...tasks.map((t, i) => ({ x: t as { rank: number }, k: i })), ...steps.map((st, i) => ({ x: st as { rank: number }, k: 1000 + i }))].sort(
+    (a, b) => a.x.rank - b.x.rank || a.k - b.k,
+  );
+  order.forEach((o, i) => (o.x.rank = i + 1));
   tasks.sort((a, b) => a.rank - b.rank);
   steps.sort((a, b) => a.rank - b.rank);
   const notes = s('notes') || null;
@@ -697,14 +756,14 @@ itemRoutes.post('/:id{[0-9]+}/production', async (c) => {
     ...tasks.map((t, i) =>
       db
         .prepare('INSERT INTO item_tasks (item_id, rank, name, resource_id, setup_min, minutes, per_qty) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .bind(id, i + 1, t.name, t.resource_id, t.setup_min, t.minutes, t.per_qty),
+        .bind(id, t.rank, t.name, t.resource_id, t.setup_min, t.minutes, t.per_qty),
     ),
     ...steps.map((st, i) =>
       db
         .prepare(
           'INSERT INTO item_steps (item_id, rank, machine_type, resource_id, qty_per_cycle, minutes_per_cycle, load_note) VALUES (?, ?, ?, ?, ?, ?, ?)',
         )
-        .bind(id, i + 1, st.machine_type, st.resource_id, st.qty_per_cycle, st.minutes_per_cycle, st.load_note),
+        .bind(id, st.rank, st.machine_type, st.resource_id, st.qty_per_cycle, st.minutes_per_cycle, st.load_note),
     ),
     db
       .prepare(
@@ -714,7 +773,7 @@ itemRoutes.post('/:id{[0-9]+}/production', async (c) => {
       .bind(id, notes, kosher, userId, now),
   ]);
   const strip = <T extends { id?: number; item_id?: number; rank?: number }>(rows: T[]) =>
-    rows.map(({ id: _i, item_id: _it, rank: _r, ...rest }) => rest);
+    rows.map(({ id: _i, item_id: _it, ...rest }) => rest);
   await audit(db, userId, 'item_production', id, data.prod ? 'update' : 'create', {
     item: data.item.name,
     before: data.prod ? { notes: data.prod.notes, kosher: data.prod.kosher, tasks: strip(data.tasks), steps: strip(data.steps) } : null,

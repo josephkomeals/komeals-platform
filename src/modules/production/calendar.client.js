@@ -61,54 +61,74 @@
       if (st.unit && busyOf[st.unit]) return [st.unit];
       return machines.filter((m) => m.type === st.type && (!n.kosher || !m.kosher || m.kosher === n.kosher)).map((m) => m.name);
     };
-    const finished = {}; // node id → its last block(s)
+    // Each node (a Katana order) runs its steps in their shared order, batch by batch:
+    // a batch moves on to the next step as soon as it is done, so the oven starts once the first batch is prepped,
+    // and plating starts once the first batch of every part (rice, sauce…) is ready.
+    const finished = {}; // node id → its batches: [{ deps: [blocks], frac: share of the order done once this batch is out }]
+    const EPS = 1e-6;
     for (const d of [...dishes].sort((a, b) => a.dueIdx - b.dueIdx || a.id - b.id)) {
-      let finish = 0;
       for (const id of d.nodes) {
-        const n = nodes[id], isRoot = id === d.id;
-        // starts once every sub-recipe it uses is done
-        let last = n.kids.flatMap((k) => finished[k] || []);
-        n.tasks.forEach((x, ti) => {
-          if (!(x.mins > 0)) return;
-          const pool = x.who && busyOf[x.who] ? [x.who] : autoStaff;
-          if (!pool.length) { warnings.push(`No one is booked on the calendar for ${x.name} (${n.name}).`); return; }
-          const parts = Math.max(1, Math.ceil(x.mins / MAXPART - 1e-9));
-          for (let p = 0; p < parts; p++)
-            last = [place(pool, x.mins / parts, { key: `${id}|t${ti}|${p}`, d, n, label: x.name, kind: isRoot ? 'final' : 'prep', qty: n.qty, batch: parts > 1 ? `${p + 1}/${parts}` : '' }, last)];
-        });
-        let prev = last.map((b) => ({ b, cum: n.qty }));
-        n.steps.forEach((st, si) => {
-          const pool = machinePool(n, st);
-          if (!pool.length) { warnings.push(`No ${st.type}${n.kosher ? ' (' + n.kosher + ')' : ''} in Teams & machines for ${n.name}.`); return; }
-          const cyc = n.qty > 0 ? Math.ceil(n.qty / st.cap - 1e-9) : 0, out = [], lab = isChill(st.type) ? 'Chill' : 'Cook';
-          for (let c = 0; c < cyc; c++) {
-            const need = Math.min((c + 1) * st.cap, n.qty), qty = Math.min(st.cap, n.qty - c * st.cap);
-            const dep = prev.length ? [(prev.find((o) => o.cum >= need - 1e-6) || prev[prev.length - 1]).b] : [];
-            out.push({ b: place(pool, st.min, { key: `${id}|s${si}|${c}`, d, n, label: lab, kind: 'cook', qty, batch: `${c + 1}/${cyc}`, fill: qty / st.cap, mach: st.type }, dep), cum: need });
+        const n = nodes[id], isRoot = id === d.id, Q = n.qty > 0 ? n.qty : 1;
+        const kidB = n.kids.map((k) => finished[k]).filter((x) => x && x.length);
+        // Incoming batches: sized by the first machine's loads when tasks come before it, else by the parts' batches.
+        const firstStep = n.seq.find((x) => x.kind === 'step');
+        let cums;
+        if (firstStep && n.seq[0].kind === 'task') { const c = Math.max(1, Math.ceil(Q / firstStep.cap - EPS)); cums = Array.from({ length: c }, (_, i) => Math.min((i + 1) * firstStep.cap, Q)); }
+        else { const nb = Math.max(1, ...kidB.map((x) => x.length)); cums = Array.from({ length: nb }, (_, i) => ((i + 1) / nb) * Q); }
+        let prev = cums.map((cum) => ({ cum, deps: kidB.map((x) => (x.find((o) => o.frac >= cum / Q - EPS) || x[x.length - 1]).deps).flat() }));
+        n.seq.forEach((x, ei) => {
+          if (x.kind === 'task') {
+            const pool = x.who && busyOf[x.who] ? [x.who] : autoStaff;
+            if (!pool.length) { warnings.push(`No one is booked on the calendar for ${x.name} (${n.name}).`); return; }
+            let before = 0;
+            prev = prev.map((o, i) => {
+              const q = o.cum - before; before = o.cum;
+              const dur = (i === 0 ? x.setup : 0) + x.rate * (n.qty > 0 ? q : 0);
+              if (!(dur > 0.5)) return o;
+              const parts = Math.max(1, Math.ceil(dur / MAXPART - EPS));
+              let deps = o.deps;
+              for (let p = 0; p < parts; p++) {
+                const lab = prev.length > 1 ? `${i + 1}/${prev.length}` : parts > 1 ? `part ${p + 1}/${parts}` : '';
+                deps = [place(pool, dur / parts, { key: `${id}|e${ei}|${i}|${p}`, d, n, label: x.name, kind: isRoot ? 'final' : 'prep', qty: q, batch: lab }, deps)];
+              }
+              return { cum: o.cum, deps };
+            });
+          } else {
+            const pool = machinePool(n, x);
+            if (!pool.length) { warnings.push(`No ${x.type}${n.kosher ? ' (' + n.kosher + ')' : ''} in Teams & machines for ${n.name}.`); return; }
+            if (!(n.qty > 0)) return;
+            const cyc = Math.ceil(n.qty / x.cap - EPS), out = [], lab = isChill(x.type) ? 'Chill' : 'Cook';
+            for (let c = 0; c < cyc; c++) {
+              const need = Math.min((c + 1) * x.cap, n.qty), qty = Math.min(x.cap, n.qty - c * x.cap);
+              const src = prev.find((o) => o.cum >= need - EPS) || prev[prev.length - 1];
+              out.push({ cum: need, deps: [place(pool, x.min, { key: `${id}|e${ei}|${c}`, d, n, label: lab, kind: 'cook', qty, batch: `${c + 1}/${cyc}`, fill: qty / x.cap, mach: x.type }, src.deps)] });
+            }
+            prev = out;
           }
-          if (out.length) prev = out;
         });
-        const ends = prev.map((o) => o.b);
-        finished[id] = ends.length ? [ends.reduce((a, b) => (b.end > a.end ? b : a))] : last;
-        if (isRoot) finish = Math.max(0, ...(finished[id] || []).map((b) => b.end), ...blocks.filter((b) => b.d === d).map((b) => b.end));
+        finished[id] = prev.map((o) => ({ frac: o.cum / Q, deps: o.deps }));
       }
-      const hasWork = blocks.some((b) => b.d === d);
-      result.push({ d, finish, hasWork, late: hasWork && finish > d.dueIdx * DAYLEN + 1e-6 });
+      const mine = blocks.filter((b) => b.d === d);
+      const finish = Math.max(0, ...mine.map((b) => b.end));
+      result.push({ d, finish, hasWork: mine.length > 0, late: mine.length > 0 && finish > d.dueIdx * DAYLEN + 1e-6 });
     }
     return { blocks, byKey, result, warnings };
   }
 
   // ---- view state
   let zoom = 2, sel = null, focusDish = null, lines = true, toast = '';
+  let showOrders = (() => { try { return localStorage.getItem('cal_orders') === '1'; } catch { return false; } })();
   const ZOOMS = [1, 2, 4];
 
   function stepSummary(n) {
-    const t = n.tasks.filter((x) => x.mins > 0).map((x) => `${esc(x.name)} ${hm(x.mins)}${x.who ? ' (' + esc(x.who) + ')' : ''}`);
-    const s = n.steps.map((st) => {
-      const c = n.qty > 0 ? Math.ceil(n.qty / st.cap - 1e-9) : 0, lastFill = c ? (n.qty - (c - 1) * st.cap) / st.cap : 0;
-      return `${esc(st.unit || st.type)} ${c}× ${st.min} min${c && lastFill < 0.6 ? ` <span class="warn">last ${pct(lastFill)} full</span>` : ''}`;
-    });
-    return [...t, ...s].join(' → ');
+    return n.seq
+      .map((x) => {
+        if (x.kind === 'task') { const m = x.setup + x.rate * n.qty; return m > 0.5 ? `${esc(x.name)} ${hm(m)}${x.who ? ' (' + esc(x.who) + ')' : ''}` : ''; }
+        const c = n.qty > 0 ? Math.ceil(n.qty / x.cap - 1e-9) : 0, lastFill = c ? (n.qty - (c - 1) * x.cap) / x.cap : 0;
+        return `${esc(x.unit || x.type)} ${c}× ${x.min} min${c && lastFill < 0.6 ? ` <span class="warn">last ${pct(lastFill)} full</span>` : ''}`;
+      })
+      .filter(Boolean)
+      .join(' → ');
   }
 
   function render() {
@@ -140,6 +160,7 @@
       </div>
       <div class="calbar">
         <span class="segb">${ZOOMS.map((z) => `<button class="${zoom === z ? 'on' : ''}" data-zoom="${z}">${z === 1 ? 'Small' : z === 2 ? 'Medium' : 'Large'}</button>`).join('')}</span>
+        <button class="btn ghost small ${showOrders ? 'pressed' : ''}" id="orders">${showOrders ? 'Hide orders list' : 'Show orders list'}</button>
         <button class="btn ghost small ${lines ? 'pressed' : ''}" id="lines">${lines ? 'Order lines on' : 'Order lines off'}</button>
         ${nMoved && D.canEdit ? `<button class="btn ghost small" id="resetMoves">Undo ${nMoved} hand move${nMoved > 1 ? 's' : ''}</button>` : ''}
         ${dishes.map((d) => `<button class="chip ${focusDish === d.id ? 'on' : ''}" data-dish="${d.id}" style="--c:${d.colour}"><i></i>${esc(d.name)}</button>`).join('')}
@@ -149,8 +170,8 @@
       ${warnings.length ? `<p class="msg">${[...new Set(warnings)].map(esc).join('<br>')}</p>` : ''}
       ${overflow ? `<p class="msg">${overflow} block${overflow > 1 ? 's don’t' : ' doesn’t'} fit in this week. They’re listed as late.</p>` : ''}
       ${!dishes.length ? '<p class="msg">No open make orders are due this week.</p>' : ''}
-      <div class="calwrap">
-        <aside class="card orders">
+      <div class="calwrap ${showOrders ? '' : 'noorders'}">
+        ${!showOrders ? '' : `<aside class="card orders">
           <div class="card-h"><b style="font-weight:500">Orders from Katana</b></div>
           ${result.map(({ d, finish, late, hasWork }) => `<div class="ord" style="--c:${d.colour}">
             <div class="ord-h"><b>${esc(d.name)}</b><span class="small">${esc(d.order_no)} · ${num(d.qty, 2)} ${esc(d.uom)} · due ${esc(d.dueLabel)}</span>
@@ -159,7 +180,7 @@
               return `<li class="mo ${id === d.id ? 'fin' : ''}"><span class="no">${esc(short(n.order_no))}</span><div><div>${n.itemId ? `<a href="/items/${n.itemId}?tab=production">${esc(n.name)}</a>` : esc(n.name)}</div><div class="small">${num(n.qty, 2)} ${esc(n.uom)} · ${sum || '<span class="warn">no times yet</span>'}${n.source === 'katana' ? ' · <span title="No Production info on this item yet, so Katana\'s job times are used">Katana times</span>' : ''}</div></div></li>`; }).join('')}</ol>
           </div>`).join('')}
           <p class="note">Each sub-recipe is prepped, then cooked and chilled load by load, before the dish it goes into. Loads and times come from each item’s Production tab; items without one use Katana’s job times.</p>
-        </aside>
+        </aside>`}
         <section class="card cal">
           ${sb ? `<div class="calinfo" style="--c:${sb.d.colour}"><b>${esc(sb.d.name)}</b> · ${esc(sb.n.name)} (${esc(sb.n.order_no)}) · ${esc(sb.label)}${sb.batch ? ' ' + sb.batch : ''} · ${num(sb.qty, 2)} ${esc(sb.n.uom)}${sb.fill != null && sb.fill < 0.999 ? ` <span class="warn">${pct(sb.fill)} full</span>` : ''} · ${esc(sb.row)} · ${clock(sb.start)} to ${clock(sb.end)}${sb.moved ? ' · moved by hand' : ''} <button class="link" id="closeSel">Close</button></div>`
             : `<div class="calinfo muted">Tap a block to see its order of work. Tap a dish above to pick it out.${D.canEdit ? ' Drag a block to another time, person or machine.' : ''}</div>`}
@@ -247,6 +268,7 @@
     if (c) { focusDish = focusDish === +c.dataset.dish ? null : +c.dataset.dish; sel = null; render(); }
     else if (z) { zoom = +z.dataset.zoom; render(); }
     else if (e.target.id === 'lines') { lines = !lines; render(); }
+    else if (e.target.id === 'orders') { showOrders = !showOrders; try { localStorage.setItem('cal_orders', showOrders ? '1' : '0'); } catch {} render(); }
     else if (e.target.id === 'closeSel') { sel = null; render(); }
     else if (e.target.id === 'resetMoves') {
       if (!confirm('Put every hand-moved block back where the plan puts it?')) return;
@@ -270,6 +292,7 @@
 .chip.on{border-color:var(--c);box-shadow:inset 0 0 0 1px var(--c);font-weight:600}
 .pc .msg{margin:0}
 .calwrap{display:grid;grid-template-columns:300px minmax(0,1fr);gap:12px;align-items:start}
+.calwrap.noorders{grid-template-columns:minmax(0,1fr)}
 .orders{max-height:calc(100vh - 140px);overflow:auto;position:sticky;top:60px}
 .ord{border-top:1px solid var(--line);padding:10px 14px;border-left:4px solid var(--c)}
 .ord-h{display:flex;flex-direction:column;gap:3px;margin-bottom:6px}
@@ -312,7 +335,8 @@
 .offblk{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(135deg,#eef0f5 0 6px,transparent 6px 12px);color:var(--muted);font-size:11.5px;display:flex;align-items:center;justify-content:center}
 .links{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
 .links path{fill:none;stroke-width:1.6;stroke-dasharray:5 4;opacity:.9}
-@media (max-width:1100px){.calwrap{grid-template-columns:minmax(0,1fr)}.orders{max-height:none;position:static}.pc .tiles{grid-template-columns:1fr}}
+@media (max-width:1100px){.calwrap{grid-template-columns:minmax(0,1fr)}.calwrap.noorders{grid-template-columns:minmax(0,1fr)}
+.orders{max-height:none;position:static}.pc .tiles{grid-template-columns:1fr}}
 `;
   document.head.appendChild(css);
   render();

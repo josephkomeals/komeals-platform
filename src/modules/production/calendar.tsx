@@ -12,6 +12,7 @@ import type { AppEnv } from '../../shared/types';
 import { loadDaysOff, loadResources, startMins } from './common';
 import { addDays, allPages, cachedKatana, londonDay } from './katana';
 import clientJs from './calendar.client.js';
+import { orderedSeq } from './items';
 
 export const calendarRoutes = new Hono<AppEnv>();
 
@@ -38,8 +39,9 @@ type KOp = {
 type KRecipeRow = { manufacturing_order_id: number; variant_id: number };
 
 // What the browser gets.
-type PlanTask = { name: string; mins: number; who: string | null };
-type PlanStep = { type: string; unit: string | null; cap: number; min: number; note: string | null };
+// setup = minutes once; rate = minutes per unit made. Tasks and machine steps come in one shared order (seq).
+type PlanTask = { kind: 'task'; name: string; setup: number; rate: number; who: string | null };
+type PlanStep = { kind: 'step'; type: string; unit: string | null; cap: number; min: number; note: string | null };
 type PlanNode = {
   id: number;
   name: string;
@@ -49,8 +51,7 @@ type PlanNode = {
   kosher: string | null;
   source: 'platform' | 'katana' | 'none';
   itemId: number | null;
-  tasks: PlanTask[];
-  steps: PlanStep[];
+  seq: (PlanTask | PlanStep)[];
   kids: number[];
 };
 type PlanDish = { id: number; name: string; colour: string; order_no: string; qty: number; uom: string; dueIdx: number; dueLabel: string; nodes: number[] };
@@ -190,8 +191,8 @@ calendarRoutes.get('/', async (c) => {
   const itemIds = [...items.values()].map((i) => i.id);
   const resources = await loadResources(db);
   const resName = new Map(resources.map((r) => [r.id, r.name]));
-  type TaskRow = { item_id: number; name: string; resource_id: number | null; setup_min: number; minutes: number; per_qty: number };
-  type StepRow = { item_id: number; machine_type: string; resource_id: number | null; qty_per_cycle: number; minutes_per_cycle: number; load_note: string | null };
+  type TaskRow = { item_id: number; rank: number; name: string; resource_id: number | null; setup_min: number; minutes: number; per_qty: number };
+  type StepRow = { item_id: number; rank: number; machine_type: string; resource_id: number | null; qty_per_cycle: number; minutes_per_cycle: number; load_note: string | null };
   const tasksBy = new Map<number, TaskRow[]>();
   const stepsBy = new Map<number, StepRow[]>();
   for (let i = 0; i < itemIds.length; i += 80) {
@@ -227,20 +228,32 @@ calendarRoutes.get('/', async (c) => {
       kosher: it?.kosher ?? null,
       source: platform ? 'platform' : kOps.length ? 'katana' : 'none',
       itemId: it?.id ?? null,
-      tasks: platform
-        ? pTasks.map((t) => ({
-            name: t.name,
-            mins: (Number(t.setup_min) || 0) + ((Number(t.minutes) || 0) * qty) / (Number(t.per_qty) || 1),
-            who: t.resource_id ? resName.get(t.resource_id) ?? null : null,
-          }))
-        : kOps.map((o) => ({ name: o.name, mins: o.secs / 60, who: o.who.map(personFor).find(Boolean) ?? null })),
-      steps: pSteps.map((s) => ({
-        type: s.machine_type,
-        unit: s.resource_id ? resName.get(s.resource_id) ?? null : null,
-        cap: Number(s.qty_per_cycle) || 1,
-        min: Number(s.minutes_per_cycle) || 0,
-        note: s.load_note,
-      })),
+      seq: platform
+        ? orderedSeq(pTasks, pSteps).map((x): PlanTask | PlanStep =>
+            x.kind === 'task'
+              ? {
+                  kind: 'task',
+                  name: x.t.name,
+                  setup: Number(x.t.setup_min) || 0,
+                  rate: (Number(x.t.minutes) || 0) / (Number(x.t.per_qty) || 1),
+                  who: x.t.resource_id ? resName.get(x.t.resource_id) ?? null : null,
+                }
+              : {
+                  kind: 'step',
+                  type: x.st.machine_type,
+                  unit: x.st.resource_id ? resName.get(x.st.resource_id) ?? null : null,
+                  cap: Number(x.st.qty_per_cycle) || 1,
+                  min: Number(x.st.minutes_per_cycle) || 0,
+                  note: x.st.load_note,
+                },
+          )
+        : kOps.map((o): PlanTask => ({
+            kind: 'task',
+            name: o.name,
+            setup: qty > 0 ? 0 : o.secs / 60,
+            rate: qty > 0 ? o.secs / 60 / qty : 0,
+            who: o.who.map(personFor).find(Boolean) ?? null,
+          })),
       kids: kidsOf.get(id) ?? [],
     };
   }
