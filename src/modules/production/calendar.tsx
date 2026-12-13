@@ -175,9 +175,13 @@ calendarRoutes.get('/', async (c) => {
     dishNodes.set(r.id, out);
   }
   const allIds = [...dishNodes.values()].flat();
+  // Open top-level orders the calendar can't place this week: no due date, or already overdue.
+  const offRoots = data.mos
+    .filter((m) => rootOf(m.id) === m.id && (!m.production_deadline_date || due(m) < week))
+    .sort((a, b) => due(a).localeCompare(due(b)) || a.id - b.id);
 
   // ---- Items, their Production info, and the kitchen's people and machines.
-  const vids = [...new Set(allIds.map((id) => moById.get(id)!.variant_id))];
+  const vids = [...new Set([...allIds.map((id) => moById.get(id)!.variant_id), ...offRoots.map((m) => m.variant_id)])];
   type ItemRow = { id: number; katana_variant_id: number; name: string; uom: string | null; kosher: string | null };
   const items = new Map<number, ItemRow>();
   for (let i = 0; i < vids.length; i += 80) {
@@ -285,6 +289,40 @@ calendarRoutes.get('/', async (c) => {
     movesReady = false;
   }
 
+  // Per-dish controls: locks, Make on, Not before (none until database update 0013 is applied).
+  type DishRow = { mo_id: number; dish_name: string | null; locked: number; lock_week: string | null; locked_qty: number | null; locked_blocks: string | null; make_on: string | null; not_before: string | null };
+  const plans: Record<number, { locked: boolean; changed: string | null; shift: number; blocks: { k: string; r: string; s: number; e: number }[]; makeOn: string | null; notBefore: string | null }> = {};
+  const gone: { id: number; name: string }[] = [];
+  let dishesReady = true;
+  try {
+    const open = new Set(data.mos.map((m) => m.id));
+    const r = await db.prepare('SELECT * FROM plan_dishes').all<DishRow>();
+    for (const p of r.results) {
+      const d = dishes.find((x) => x.id === p.mo_id);
+      if (!d) {
+        if (p.locked && !open.has(p.mo_id) && p.lock_week === week) gone.push({ id: p.mo_id, name: p.dish_name ?? `Order ${p.mo_id}` });
+        continue;
+      }
+      let blocks: { k: string; r: string; s: number; e: number }[] = [];
+      try {
+        blocks = p.locked_blocks ? JSON.parse(p.locked_blocks) : [];
+      } catch {}
+      const changed = p.locked && p.locked_qty != null && Math.abs(Number(p.locked_qty) - d.qty) > 1e-6 ? `Quantity changed in Katana from ${p.locked_qty} to ${d.qty} ${d.uom} since it was locked.` : null;
+      plans[p.mo_id] = { locked: !!p.locked, changed, shift: p.lock_week ? daysBetween(p.lock_week, week) : 0, blocks, makeOn: p.make_on, notBefore: p.not_before };
+    }
+  } catch {
+    dishesReady = false;
+  }
+  const offPlan = offRoots.map((m) => ({
+    id: m.id,
+    name: items.get(m.variant_id)?.name ?? `Katana item ${m.variant_id}`,
+    order_no: m.order_no,
+    qty: m.planned_quantity,
+    uom: items.get(m.variant_id)?.uom ?? '',
+    itemId: items.get(m.variant_id)?.id ?? null,
+    why: m.production_deadline_date ? `Overdue: was due ${fmtDay(due(m), { weekday: 'short', day: 'numeric', month: 'short' })}` : 'No due date in Katana',
+  }));
+
   // Dated days off in this week, per person / machine (day index 0 = Monday).
   const offs = (await loadDaysOff(db, days[0], days[6])) ?? [];
   const offDays = (rid: number) =>
@@ -301,6 +339,10 @@ calendarRoutes.get('/', async (c) => {
     nodes,
     moves,
     movesReady,
+    plans,
+    gone,
+    offPlan,
+    dishesReady,
     canEdit: user.role !== 'operator',
   };
 
@@ -365,5 +407,51 @@ calendarRoutes.post('/moves', async (c) => {
     return c.json({ ok: true });
   } catch {
     return c.json({ ok: false, error: 'Moves can’t be saved until database update 0010 is applied (Settings → Database).' }, 409);
+  }
+});
+
+// Per-dish controls: lock / unlock (with a copy of its blocks), Make on, Not before. Sandboxed: never Katana.
+type DishPost = { id?: number; action?: 'lock' | 'unlock' | 'days'; name?: string; qty?: number; blocks?: { k: string; r: string; s: number; e: number }[]; makeOn?: string | null; notBefore?: string | null };
+calendarRoutes.post('/dishes', async (c) => {
+  const user = c.get('user')!;
+  if (user.role === 'operator') return c.json({ ok: false, error: 'Only office staff can change the plan.' }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as { week?: string; items?: DishPost[] };
+  const week = String(body.week ?? '');
+  const list = Array.isArray(body.items) ? body.items.slice(0, 100) : [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(week) || !list.length) return c.json({ ok: false, error: 'Nothing to save.' }, 400);
+  const day = (x: unknown) => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : null);
+  const now = new Date().toISOString();
+  const db = c.env.DB;
+  try {
+    for (const it of list) {
+      const id = Number(it.id);
+      if (!Number.isInteger(id) || id <= 0) continue;
+      const name = String(it.name ?? '').slice(0, 200) || null;
+      await db
+        .prepare('INSERT INTO plan_dishes (mo_id, dish_name, updated_by, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(mo_id) DO NOTHING')
+        .bind(id, name, user.id, now)
+        .run();
+      const before = await db.prepare('SELECT locked, make_on, not_before FROM plan_dishes WHERE mo_id = ?').bind(id).first();
+      if (it.action === 'lock') {
+        const blocks = (Array.isArray(it.blocks) ? it.blocks : [])
+          .filter((b) => b && typeof b.k === 'string' && typeof b.r === 'string' && Number.isFinite(b.s) && Number.isFinite(b.e))
+          .map((b) => ({ k: b.k.slice(0, 120), r: b.r.slice(0, 120), s: b.s, e: b.e }));
+        await db
+          .prepare('UPDATE plan_dishes SET dish_name = COALESCE(?, dish_name), locked = 1, lock_week = ?, locked_qty = ?, locked_blocks = ?, locked_by = ?, locked_at = ?, updated_by = ?, updated_at = ? WHERE mo_id = ?')
+          .bind(name, week, Number(it.qty) || 0, JSON.stringify(blocks), user.id, now, user.id, now, id)
+          .run();
+        await audit(db, user.id, 'plan_dish', String(id), 'lock', { week, dish: name, qty: it.qty, blocks: blocks.length });
+      } else if (it.action === 'unlock') {
+        await db.prepare('UPDATE plan_dishes SET locked = 0, locked_blocks = NULL, updated_by = ?, updated_at = ? WHERE mo_id = ?').bind(user.id, now, id).run();
+        await audit(db, user.id, 'plan_dish', String(id), 'unlock', { week, dish: name });
+      } else if (it.action === 'days') {
+        const makeOn = day(it.makeOn), notBefore = day(it.notBefore);
+        await db.prepare('UPDATE plan_dishes SET make_on = ?, not_before = ?, updated_by = ?, updated_at = ? WHERE mo_id = ?').bind(makeOn, notBefore, user.id, now, id).run();
+        await audit(db, user.id, 'plan_dish', String(id), 'set_days', { dish: name, before, make_on: makeOn, not_before: notBefore });
+      }
+    }
+    return c.json({ ok: true });
+  } catch {
+    return c.json({ ok: false, error: 'Locks and days can’t be saved until database update 0013 is applied (Settings → Database).' }, 409);
   }
 });
