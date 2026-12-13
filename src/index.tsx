@@ -17,7 +17,8 @@ const app = new Hono<AppEnv>();
 
 app.use('*', async (c, next) => {
   await next();
-  c.header('X-Frame-Options', 'DENY');
+  c.header('X-Frame-Options', 'SAMEORIGIN'); // only our own pages can frame ours (the calendar's item popup)
+  c.header('Content-Security-Policy', "frame-ancestors 'self'");
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('Referrer-Policy', 'same-origin');
   if (c.res.headers.get('Content-Type')?.includes('text/html')) c.header('Cache-Control', 'no-store');
