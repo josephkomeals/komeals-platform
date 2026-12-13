@@ -65,6 +65,7 @@ labelRoutes.get('/mo/:id{[0-9]+}/labels', async (c) => {
     .filter(Boolean);
   const name = product?.name ?? `Katana item ${mo.variant_id}`;
   const made = ukDate(new Date());
+  const by = user.name.trim().split(/\s+/)[0] || user.name; // first name of whoever prints, e.g. "Ali"
   const batch = (c.req.query('batch') ?? '').trim().slice(0, 40) || todayBatchCode();
   // Use-by: the date entered on the job screen, else today + the item's shelf life (Units section on the item page).
   let useBy = /^\d{4}-\d{2}-\d{2}$/.test(c.req.query('expiry') ?? '') ? ukDate(new Date(`${c.req.query('expiry')}T12:00:00Z`)) : '________';
@@ -88,12 +89,12 @@ labelRoutes.get('/mo/:id{[0-9]+}/labels', async (c) => {
 <div class="ing"><b>Allergens:</b> ${allergens.length ? allergens.map((a) => `<b>${esc(a)}</b>`).join(', ') : 'None of the 14 allergens'}${mayContain.length ? ` · May contain ${mayContain.map(esc).join(', ')}` : ''}</div>
 <div class="foot"><span>${kosherText}</span><span>Made ${made}</span><span>Batch ${esc(mo.order_no)}</span><span>Keep refrigerated</span></div>`;
     if (k === 'date')
-      return `<div class="s1">${esc(name)}</div><div class="s2">Made ${made}</div><div class="s2">Use by ${useBy}</div><div class="s1">Batch ${esc(batch)}</div>`;
+      return `<div class="s1">${esc(name)}</div><div class="s2">Made ${made}</div><div class="s2">Use by ${useBy}</div><div class="s1">Batch ${esc(batch)}</div><div class="s3">By ${esc(by)}</div>`;
     if (k === 'kosher') return `<div class="kos">${kosherText}</div><div class="s3">${esc(name)}</div>`;
     return `<div class="name" style="font-size:28pt">${esc(name)}</div><div class="big">Qty ________</div><div class="s2">Made ${made} · Batch ${esc(mo.order_no)}</div><div class="s2">KoMeals · ${kosherText}</div>`;
   };
   const pages = counts.flatMap((l) => Array.from({ length: l.n }, () => `<section class="lab ${l.key}">${label(l.key)}</section>`)).join('\n');
-  const pageRules = counts.map((l) => `@page ${l.key}{size:${l.w} ${l.h};margin:0} .lab.${l.key}{page:${l.key};width:${l.w};height:calc(${l.h} - 0.02in)}`).join('\n');
+  const pageRules = counts.map((l) => `@page ${l.key}{size:${l.w} ${l.h};margin:0} .lab.${l.key}{page:${l.key};width:${l.w};height:calc(${l.h} - 0.02in)} @media print{.lab.${l.key}{width:100vw;height:calc(100vh - 1px)}}`).join('\n');
   return c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Labels · ${esc(mo.order_no)}</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000}
