@@ -54,12 +54,15 @@ export function Flash(props: { msg?: string; err?: string }) {
   );
 }
 
+const TYPE_ORDER = "CASE machine_type WHEN 'iVario' THEN 1 WHEN 'iCombi' THEN 2 WHEN 'Blast chiller' THEN 3 ELSE 9 END";
+/** People first, then machines, each in the order set by drag and drop on Teams & machines (database update 0015). */
 export async function loadResources(db: D1Database, activeOnly = true) {
-  return (
-    await db
-      .prepare(`SELECT * FROM prod_resources ${activeOnly ? 'WHERE active = 1' : ''} ORDER BY kind DESC, machine_type, name`)
-      .all<Resource>()
-  ).results;
+  const where = activeOnly ? 'WHERE active = 1' : '';
+  try {
+    return (await db.prepare(`SELECT * FROM prod_resources ${where} ORDER BY kind DESC, COALESCE(sort_order, 1000000), ${TYPE_ORDER}, name`).all<Resource>()).results;
+  } catch {
+    return (await db.prepare(`SELECT * FROM prod_resources ${where} ORDER BY kind DESC, ${TYPE_ORDER}, name`).all<Resource>()).results;
+  }
 }
 
 /** Start time as minutes after midnight ("07:30" → 450). */

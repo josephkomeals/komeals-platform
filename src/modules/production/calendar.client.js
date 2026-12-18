@@ -190,10 +190,9 @@
     const { blocks, byKey, result, warnings } = schedule();
     const dayW = 200 * zoom, W = dayW * shown.length;
     const col = (t) => { const d = Math.floor(t / DAYLEN + 1e-9); const i = shown.indexOf(d); return i < 0 ? null : i * dayW + ((t - d * DAYLEN) / DAYLEN) * dayW; };
-    const typeOrder = (t) => { const i = ['iVario', 'iCombi', 'Blast chiller'].indexOf(t); return i < 0 ? 9 : i; };
     const rows = [
       { h: 'People' }, ...people.map((p) => ({ r: p.name, kind: 'staff', auto: p.auto })),
-      { h: 'Machines' }, ...[...machines].sort((a, b) => typeOrder(a.type) - typeOrder(b.type) || a.name.localeCompare(b.name)).map((m) => ({ r: m.name, kind: 'm:' + m.type })),
+      { h: 'Machines' }, ...machines.map((m) => ({ r: m.name, kind: 'm:' + m.type })),
     ];
     const busy = (r) => blocks.filter((b) => b.row === r && !b.off).reduce((t, b) => t + b.end - b.start, 0);
     const late = result.filter((r) => r.late);

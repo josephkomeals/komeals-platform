@@ -13,6 +13,30 @@ resourceRoutes.use('*', editorsOnlyForPosts);
 
 const PATH = '/production/resources';
 
+// Drag a row to reorder; the new order of that table is saved straight away.
+const SORT_JS = `
+document.addEventListener('DOMContentLoaded', () => {
+  const st = document.createElement('style');
+  st.textContent = '.grip{cursor:grab;color:var(--muted);margin-right:8px;user-select:none}tr.dragging{opacity:.4}tbody.sortable tr[data-id]{cursor:grab}';
+  document.head.appendChild(st);
+  for (const tb of document.querySelectorAll('tbody.sortable')) {
+    let drag = null;
+    tb.addEventListener('dragstart', (e) => { drag = e.target.closest('tr[data-id]'); if (!drag) return; drag.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
+    tb.addEventListener('dragover', (e) => {
+      if (!drag) return; e.preventDefault();
+      const over = e.target.closest('tr[data-id]'); if (!over || over === drag) return;
+      const r = over.getBoundingClientRect();
+      over.parentNode.insertBefore(drag, e.clientY > r.top + r.height / 2 ? over.nextSibling : over);
+    });
+    tb.addEventListener('dragend', async () => {
+      if (!drag) return; drag.classList.remove('dragging'); drag = null;
+      const ids = [...tb.querySelectorAll('tr[data-id]')].map((x) => Number(x.dataset.id));
+      const r = await fetch('${PATH}/order', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) }).then((x) => x.json()).catch(() => ({ ok: false, error: 'Couldn’t save the order. Check your connection.' }));
+      if (!r.ok) alert(r.error);
+    });
+  }
+});`;
+
 const daysText = (days: string) => {
   const on = DAYS.filter((_, i) => days.includes(String(i + 1)));
   if (days === '12345') return 'Mon to Fri';
@@ -37,8 +61,13 @@ function ResourceRow(props: { r: Resource; canEdit: boolean; editing: boolean })
   const { r } = props;
   if (!props.editing)
     return (
-      <tr>
+      <tr data-id={String(r.id)} draggable={props.canEdit ? 'true' : undefined}>
         <td>
+          {props.canEdit && (
+            <span class="grip" title="Drag to change the order">
+              ⠿
+            </span>
+          )}
           <b>{r.name}</b>
         </td>
         <td>
@@ -164,7 +193,7 @@ resourceRoutes.get('/', async (c) => {
             <th></th>
           </tr>
         </thead>
-        <tbody>
+        <tbody class={canEdit ? 'sortable' : undefined}>
           {rows.map((r) => (
             <ResourceRow r={r} canEdit={canEdit} editing={canEdit && r.id === editId} />
           ))}
@@ -181,9 +210,10 @@ resourceRoutes.get('/', async (c) => {
           <a href="/production">Production</a> /
         </p>
         <h1>Teams &amp; machines</h1>
-        <p class="sub">Each person and each machine by name. Every machine is Pareve or Meaty, and an item only goes in machines of its own kind. Item pages pick from these when you say who does a task.</p>
+        <p class="sub">{canEdit ? 'Drag the ⠿ handle to change the order people and machines are listed in, here and on the production calendar. ' : ''}Each person and each machine by name. Every machine is Pareve or Meaty, and an item only goes in machines of its own kind. Item pages pick from these when you say who does a task.</p>
       </div>
       <Flash msg={c.req.query('msg')} err={c.req.query('err')} />
+      {canEdit && <script dangerouslySetInnerHTML={{ __html: SORT_JS }} />}
       <section class="card" style="overflow:hidden">
         <div class="card-h">
           <h2>People</h2>
@@ -421,4 +451,20 @@ resourceRoutes.post('/days-off/:id/delete', async (c) => {
   await c.env.DB.prepare('DELETE FROM resource_days_off WHERE id = ?').bind(id).run();
   await audit(c.env.DB, c.get('user')!.id, 'resource_day_off', id, 'delete', before);
   return c.redirect(withMsg(PATH, 'Day off removed.'));
+});
+
+// Save the order of one table (people or machines) after a drag.
+resourceRoutes.post('/order', async (c) => {
+  const user = c.get('user')!;
+  if (user.role === 'operator') return c.json({ ok: false, error: 'Only office staff can change this.' }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as { ids?: unknown };
+  const ids = (Array.isArray(body.ids) ? body.ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500);
+  if (!ids.length) return c.json({ ok: false, error: 'Nothing to save.' }, 400);
+  try {
+    await c.env.DB.batch(ids.map((id, i) => c.env.DB.prepare('UPDATE prod_resources SET sort_order = ? WHERE id = ?').bind(i + 1, id)));
+    await audit(c.env.DB, user.id, 'prod_resource', 'order', 'reorder', { ids });
+    return c.json({ ok: true });
+  } catch {
+    return c.json({ ok: false, error: 'The order can’t be saved until database update 0015 is applied (Settings → Database).' }, 409);
+  }
 });
