@@ -10,7 +10,7 @@ import { audit } from '../shared/auth';
 import { addDays, allPages, cachedKatana, dropKatanaCache, katanaGet, londonDay } from '../modules/production/katana';
 import type { Item } from '../modules/production/items';
 import { bestUnit, loadUnits, withSmallMetric, type Unit } from '../modules/production/units';
-import { fmtDuration, PAUSE_REASONS, stepRoutes, stepTimesForMo, workedSeconds, type StepTime } from './steps';
+import { fmtDuration, PAUSE_REASONS, sameTimeRanks, stepRoutes, stepTimesForMo, workedSeconds, type StepTime } from './steps';
 import { KFlash, KShell, stepChip, Tick } from './ui';
 import { labelRoutes, LABELS } from './labels';
 import { batchesInStock, batchTracked, notAvailable, NOT_AVAILABLE_MSG, todayBatchCode, type BatchStock } from './batches';
@@ -399,6 +399,9 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
       }
     }
   const missingNames = lines.filter((l) => l.missing).map((l) => l.name);
+  const ranks = await sameTimeRanks(c.env.DB, mo.variant_id).catch(() => new Map<string, number>());
+  const rankOf = (r: OpRow) => ranks.get((r.operation_name ?? '').trim().toLowerCase());
+  const together = step && rankOf(step) != null ? opRows.filter((r) => r.id !== step.id && r.status !== 'COMPLETED' && rankOf(r) === rankOf(step)) : [];
   const productTracked = tracked.has(mo.variant_id);
   const lifeDays = product?.shelf_life_days ?? null;
   const expiryDefault = lifeDays != null ? addDays(londonDay(new Date()), lifeDays) : '';
@@ -499,6 +502,11 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
                   </>
                 )}
               </div>
+            )}
+            {together.length > 0 && (
+              <p class="kmuted" style="margin:12px 0 0">
+                Can run at the same time as {together.map((r) => r.operation_name ?? 'Job').join(', ')} (same Order number).
+              </p>
             )}
             {!me && <p class="kmuted" style="margin:12px 0 0">“{user.name}” isn’t an operator in Katana, so you can’t start jobs.</p>}
             {times === null && <p class="kmuted" style="margin:12px 0 0">Start / Pause appear once the office applies the latest database update (Settings → Database).</p>}

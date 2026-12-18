@@ -33,6 +33,7 @@ export type StepTime = {
   id: number;
   katana_row_id: number;
   katana_mo_id: number;
+  operation_name: string | null;
   user_id: number;
   operator_name: string;
   started_at: string;
@@ -130,6 +131,27 @@ const canFinish = (user: User, row: StepRow, me: Operator | null, times: StepTim
   times.some((t) => t.katana_row_id === row.id && t.user_id === user.id) ||
   (!!me && row.assigned_operators.some((o) => o.operator_id === me.id));
 
+/** Jobs that may run at the same time: on the same make order, and matching tasks or machine steps (by name)
+ *  in the item's Production section that share an Order number. */
+export async function sameTimeRanks(db: D1Database, variantId: number) {
+  const ranks = new Map<string, number>();
+  const it = await db.prepare('SELECT id FROM items WHERE katana_variant_id = ?').bind(variantId).first<{ id: number }>();
+  if (!it) return ranks;
+  const tasks = (await db.prepare('SELECT name, rank FROM item_tasks WHERE item_id = ?').bind(it.id).all<{ name: string; rank: number }>()).results;
+  const steps = (await db.prepare('SELECT machine_type AS name, rank FROM item_steps WHERE item_id = ?').bind(it.id).all<{ name: string; rank: number }>()).results;
+  for (const t of [...tasks, ...steps]) if (t.name) ranks.set(t.name.trim().toLowerCase(), Number(t.rank));
+  return ranks;
+}
+
+async function canRunTogether(db: D1Database, key: string, row: StepRow, running: StepTime[]) {
+  if (running.some((r) => r.katana_mo_id !== row.manufacturing_order_id)) return false;
+  const res = await fetch(`${BASE}/manufacturing_orders/${row.manufacturing_order_id}`, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } });
+  if (!res.ok) return false;
+  const ranks = await sameTimeRanks(db, ((await res.json()) as { variant_id: number }).variant_id);
+  const mine = ranks.get((row.operation_name ?? '').trim().toLowerCase());
+  return mine != null && running.every((r) => ranks.get((r.operation_name ?? '').trim().toLowerCase()) === mine);
+}
+
 // ---------- Start ----------
 
 stepRoutes.post('/step/:id{[0-9]+}/start', async (c) => {
@@ -146,14 +168,15 @@ stepRoutes.post('/step/:id{[0-9]+}/start', async (c) => {
     const others = row.assigned_operators.filter((o) => o.operator_id !== me.id);
     if (row.assigned_operators.length && others.length === row.assigned_operators.length)
       return c.redirect(withMsg(back, `This job is assigned to ${others.map((o) => o.name).join(', ')}.`, false));
-    let running: StepTime | null;
+    let running: StepTime[];
     try {
-      running = await db.prepare('SELECT * FROM op_step_time WHERE user_id = ? AND ended_at IS NULL').bind(user.id).first<StepTime>();
+      running = (await db.prepare('SELECT * FROM op_step_time WHERE user_id = ? AND ended_at IS NULL').bind(user.id).all<StepTime>()).results;
     } catch {
       return c.redirect(withMsg(back, 'The office needs to apply the latest database update (Settings → Database) before jobs can be started.', false));
     }
-    if (running && running.katana_row_id === row.id) return c.redirect(withMsg(back, 'You’ve already started this job.'));
-    if (running) return c.redirect(withMsg(back, 'You already have a job running. Pause or finish it first.', false));
+    if (running.some((r) => r.katana_row_id === row.id)) return c.redirect(withMsg(back, 'You’ve already started this job.'));
+    if (running.length && !(await canRunTogether(db, key, row, running)))
+      return c.redirect(withMsg(back, 'You already have a job running. Pause or finish it first. (Jobs with the same Order number in the item’s Production section can run together.)', false));
 
     const earlier = await db.prepare('SELECT COUNT(*) AS n FROM op_step_time WHERE katana_row_id = ?').bind(row.id).first<{ n: number }>();
     const base = earlier?.n ? 0 : Math.round(Number(row.total_actual_time) || 0);
