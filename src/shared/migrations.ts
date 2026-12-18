@@ -16,6 +16,7 @@ import m0011 from '../../migrations/0011_start_times_and_days_off.sql';
 import m0012 from '../../migrations/0012_item_batch_size.sql';
 import m0013 from '../../migrations/0013_plan_dishes.sql';
 import m0014 from '../../migrations/0014_parallel_steps.sql';
+import m0015 from '../../migrations/0015_resource_order.sql';
 import m0020 from '../../migrations/0020_op_step_times.sql';
 import m0021 from '../../migrations/0021_op_pause_reason.sql';
 import m0022 from '../../migrations/0022_item_method.sql';
@@ -36,6 +37,7 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   { name: '0012_item_batch_size.sql', sql: m0012 },
   { name: '0013_plan_dishes.sql', sql: m0013 },
   { name: '0014_parallel_steps.sql', sql: m0014 },
+  { name: '0015_resource_order.sql', sql: m0015 },
   { name: '0020_op_step_times.sql', sql: m0020 },
   { name: '0021_op_pause_reason.sql', sql: m0021 },
   { name: '0022_item_method.sql', sql: m0022 },
