@@ -90,7 +90,7 @@
         if (firstStep && n.seq[0].kind === 'task') { const c = Math.max(1, Math.ceil(Q / firstStep.cap - EPS)); cums = Array.from({ length: c }, (_, i) => Math.min((i + 1) * firstStep.cap, Q)); }
         else { const nb = Math.max(1, ...kidB.map((x) => x.length)); cums = Array.from({ length: nb }, (_, i) => ((i + 1) / nb) * Q); }
         let prev = cums.map((cum) => ({ cum, deps: kidB.map((x) => (x.find((o) => o.frac >= cum / Q - EPS) || x[x.length - 1]).deps).flat() }));
-        n.seq.forEach((x, ei) => {
+        const runStep = (x, ei) => {
           if (x.kind === 'task') {
             const pool = x.who && busyOf[x.who] ? [x.who] : autoStaff;
             if (!pool.length) { warnings.push(`No one is booked on the calendar for ${x.name} (${n.name}).`); return; }
@@ -119,7 +119,20 @@
             }
             prev = out;
           }
+        };
+        // Steps with the same Order number run at the same time: each starts from the same batches,
+        // and the next step waits for all of them (batch by batch).
+        const merge = (outs) => {
+          const cs = [...new Set(outs.flatMap((o) => o.map((b) => b.cum)))].sort((a, b) => a - b);
+          return cs.map((cm) => ({ cum: cm, deps: outs.flatMap((o) => (o.find((b) => b.cum >= cm - EPS) || o[o.length - 1]).deps) }));
+        };
+        let gRank = null, gIn = prev, gOuts = [];
+        const flush = () => { if (gOuts.length) prev = gOuts.length > 1 ? merge(gOuts) : gOuts[0]; gOuts = []; };
+        n.seq.forEach((x, ei) => {
+          if (x.rank == null || x.rank !== gRank) { flush(); gRank = x.rank; gIn = prev; }
+          prev = gIn; runStep(x, ei); gOuts.push(prev);
         });
+        flush();
         finished[id] = prev.map((o) => ({ frac: o.cum / Q, deps: o.deps }));
       }
       const mine = blocks.filter((b) => b.d === d);
@@ -145,14 +158,16 @@
   const ZOOMS = [1, 2, 4];
 
   function stepSummary(n) {
-    return n.seq
+    const parts = n.seq
       .map((x) => {
         if (x.kind === 'task') { const m = x.setup + x.rate * n.qty; return m > 0.5 ? `${esc(x.name)} ${hm(m)}${x.who ? ' (' + esc(x.who) + ')' : ''}` : ''; }
         const c = n.qty > 0 ? Math.ceil(n.qty / x.cap - 1e-9) : 0, lastFill = c ? (n.qty - (c - 1) * x.cap) / x.cap : 0;
         return `${esc(x.unit || x.type)} ${c}× ${x.min} min${c && lastFill < 0.6 ? ` <span class="warn">last ${pct(lastFill)} full</span>` : ''}`;
       })
-      .filter(Boolean)
-      .join(' → ');
+      ;
+    let out = '';
+    parts.forEach((p, i) => { if (!p) return; out += out ? (i > 0 && n.seq[i - 1].rank === n.seq[i].rank && n.seq[i].rank != null ? ' + ' : ' → ') + p : p; });
+    return out;
   }
 
   function render() {

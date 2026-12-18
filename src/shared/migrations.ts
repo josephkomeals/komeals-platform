@@ -15,6 +15,7 @@ import m0010 from '../../migrations/0010_plan_moves.sql';
 import m0011 from '../../migrations/0011_start_times_and_days_off.sql';
 import m0012 from '../../migrations/0012_item_batch_size.sql';
 import m0013 from '../../migrations/0013_plan_dishes.sql';
+import m0014 from '../../migrations/0014_parallel_steps.sql';
 
 export const MIGRATIONS: { name: string; sql: string }[] = [
   { name: '0001_foundation.sql', sql: m0001 },
@@ -30,6 +31,7 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   { name: '0011_start_times_and_days_off.sql', sql: m0011 },
   { name: '0012_item_batch_size.sql', sql: m0012 },
   { name: '0013_plan_dishes.sql', sql: m0013 },
+  { name: '0014_parallel_steps.sql', sql: m0014 },
 ];
 
 /** Split a migration file into statements: drop -- comments, split on ; at line ends. */
