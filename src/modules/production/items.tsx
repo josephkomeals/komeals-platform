@@ -47,15 +47,13 @@ type Step = {
 const unit = (it: Item) => it.uom || 'pcs';
 
 /** Tasks and machine steps share one order (Prep 1, iCombi 2, Blast chiller 3, Break up 4).
- *  Rows saved before they shared it have overlapping numbers: then tasks come first, then machine steps. */
+ *  Rows with the same number run at the same time (Plate 3, Label 3). Ties list tasks first. */
 export function orderedSeq<T extends { rank?: number }, S extends { rank?: number }>(tasks: T[], steps: S[]) {
   const all = [...tasks.map((t) => ({ kind: 'task' as const, rank: t.rank ?? 0, t })), ...steps.map((st) => ({ kind: 'step' as const, rank: st.rank ?? 0, st }))];
-  const ranks = all.map((x) => x.rank);
-  const legacy = new Set(ranks).size !== ranks.length;
   return all
-    .map((x, i) => ({ ...x, sortKey: legacy ? i : x.rank }))
-    .sort((a, b) => a.sortKey - b.sortKey)
-    .map(({ sortKey: _s, ...x }) => x) as ({ kind: 'task'; rank: number; t: T } | { kind: 'step'; rank: number; st: S })[];
+    .map((x, i) => ({ ...x, i }))
+    .sort((a, b) => a.rank - b.rank || a.i - b.i)
+    .map(({ i: _i, ...x }) => x) as ({ kind: 'task'; rank: number; t: T } | { kind: 'step'; rank: number; st: S })[];
 }
 
 /** The Production form's rows as typed (so a form with a mistake comes back as it was). */
@@ -376,6 +374,8 @@ function ProductionView(props: {
 }) {
   const { unit: u, tryQty: q } = props;
   const name = (rid: number | null) => (rid ? props.byId.get(rid)?.name ?? 'Removed' : null);
+  const seqView = orderedSeq(props.tasks, props.steps);
+  const same = (r: number) => seqView.filter((x) => x.rank === r).length > 1;
   const taskMin = (t: Task) => t.setup_min + (t.minutes * q) / (t.per_qty || 1);
   const cycles = (s: Step) => (s.qty_per_cycle > 0 ? Math.ceil(q / s.qty_per_cycle - 1e-9) : 0);
   const lastFill = (s: Step) => {
@@ -421,12 +421,12 @@ function ProductionView(props: {
             </tr>
           </thead>
           <tbody>
-            {orderedSeq(props.tasks, props.steps).map((x, i) => {
+            {seqView.map((x) => {
               if (x.kind === 'task') {
                 const t = x.t;
                 return (
                   <tr>
-                    <td>{i + 1}</td>
+                    <td>{x.rank}{same(x.rank) ? <span class="muted"> · same time</span> : ''}</td>
                     <td>{t.name}</td>
                     <td>{name(t.resource_id) ?? <span class="muted">Anyone free</span>}</td>
                     <td>
@@ -448,7 +448,7 @@ function ProductionView(props: {
               const fill = lastFill(st);
               return (
                 <tr>
-                  <td>{i + 1}</td>
+                  <td>{x.rank}{same(x.rank) ? <span class="muted"> · same time</span> : ''}</td>
                   <td>
                     {st.machine_type} · {fmtNum(st.qty_per_cycle)} {u} a load
                     {st.load_note && <span class="muted"> ({st.load_note})</span>}
@@ -498,10 +498,10 @@ function draftFromSaved(tasks: Task[], steps: Step[], notes: string, kosher: str
   const seq = orderedSeq(tasks, steps);
   const dTasks: DraftTask[] = [];
   const dSteps: DraftStep[] = [];
-  seq.forEach((x, i) => {
+  seq.forEach((x) => {
     if (x.kind === 'task')
       dTasks.push({
-        rank: String(i + 1),
+        rank: String(x.rank),
         name: x.t.name,
         who: x.t.resource_id ? String(x.t.resource_id) : '',
         setup: String(x.t.setup_min),
@@ -513,7 +513,7 @@ function draftFromSaved(tasks: Task[], steps: Step[], notes: string, kosher: str
       });
     else
       dSteps.push({
-        rank: String(i + 1),
+        rank: String(x.rank),
         machine: x.st.resource_id ? `res:${x.st.resource_id}` : `type:${x.st.machine_type}`,
         qty: String(x.st.qty_per_cycle),
         min: String(x.st.minutes_per_cycle),
@@ -522,7 +522,7 @@ function draftFromSaved(tasks: Task[], steps: Step[], notes: string, kosher: str
         saved: true,
       });
   });
-  let next = seq.length;
+  let next = Math.max(0, ...seq.map((x) => x.rank));
   for (let i = 0; i < BLANK_TASKS; i++) dTasks.push({ rank: String(++next), name: '', who: '', setup: '', min: '', per: '', del: false, saved: false });
   for (let i = 0; i < BLANK_STEPS; i++) dSteps.push({ rank: String(++next), machine: '', qty: '', min: '', note: '', del: false, saved: false });
   return { kosher, notes, batch: batch ? String(batch) : '', tasks: dTasks, steps: dSteps };
@@ -584,7 +584,7 @@ function ProductionForm(props: { id: number; unit: string; draft: Draft; people:
         </label>
         <p class="muted" style="font-size:13px;margin:6px 0 0">Task times below are for one batch of this size. The planner scales them to each order.</p>
         <p class="muted" style="font-size:13px;margin:10px 0 0">
-          <b>Order</b> is shared by tasks and machine steps, so a task can come after a machine. For example: Prep 1, iCombi 2, Blast chiller 3, Break up 4.
+          <b>Order</b> is shared by tasks and machine steps, so a task can come after a machine. For example: Prep 1, iCombi 2, Blast chiller 3, Break up 4. Give two steps the same number to do them at the same time, for example Plate 5 and Label 5.
           Tasks before the first machine are split into the same batches as its loads, so the oven can start as soon as the first batch is prepped.
         </p>
       </div>
@@ -774,7 +774,13 @@ itemRoutes.post('/:id{[0-9]+}/production', async (c) => {
   const order = [...tasks.map((t, i) => ({ x: t as { rank: number }, k: i })), ...steps.map((st, i) => ({ x: st as { rank: number }, k: 1000 + i }))].sort(
     (a, b) => a.x.rank - b.x.rank || a.k - b.k,
   );
-  order.forEach((o, i) => (o.x.rank = i + 1));
+  // Renumber 1, 2, 3… keeping equal numbers equal: steps with the same number run at the same time.
+  let grp = 0, last = NaN;
+  order.forEach((o) => {
+    if (o.x.rank !== last) grp++;
+    last = o.x.rank;
+    o.x.rank = grp;
+  });
   tasks.sort((a, b) => a.rank - b.rank);
   steps.sort((a, b) => a.rank - b.rank);
   const notes = s('notes') || null;

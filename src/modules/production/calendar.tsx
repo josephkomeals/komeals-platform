@@ -40,8 +40,8 @@ type KRecipeRow = { manufacturing_order_id: number; variant_id: number };
 
 // What the browser gets.
 // setup = minutes once; rate = minutes per unit made. Tasks and machine steps come in one shared order (seq).
-type PlanTask = { kind: 'task'; name: string; setup: number; rate: number; who: string | null };
-type PlanStep = { kind: 'step'; type: string; unit: string | null; cap: number; min: number; note: string | null };
+type PlanTask = { kind: 'task'; rank: number; name: string; setup: number; rate: number; who: string | null };
+type PlanStep = { kind: 'step'; rank: number; type: string; unit: string | null; cap: number; min: number; note: string | null };
 type PlanNode = {
   id: number;
   name: string;
@@ -237,6 +237,7 @@ calendarRoutes.get('/', async (c) => {
             x.kind === 'task'
               ? {
                   kind: 'task',
+                  rank: x.rank,
                   name: x.t.name,
                   setup: Number(x.t.setup_min) || 0,
                   rate: (Number(x.t.minutes) || 0) / (Number(x.t.per_qty) || 1),
@@ -244,6 +245,7 @@ calendarRoutes.get('/', async (c) => {
                 }
               : {
                   kind: 'step',
+                  rank: x.rank,
                   type: x.st.machine_type,
                   unit: x.st.resource_id ? resName.get(x.st.resource_id) ?? null : null,
                   cap: Number(x.st.qty_per_cycle) || 1,
@@ -251,8 +253,9 @@ calendarRoutes.get('/', async (c) => {
                   note: x.st.load_note,
                 },
           )
-        : kOps.map((o): PlanTask => ({
+        : kOps.map((o, i): PlanTask => ({
             kind: 'task',
+            rank: i + 1,
             name: o.name,
             setup: qty > 0 ? 0 : o.secs / 60,
             rate: qty > 0 ? o.secs / 60 / qty : 0,
