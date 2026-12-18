@@ -39,9 +39,12 @@
     for (const r of D.resources) busyOf[r.name] = [];
     const blocks = [], byKey = {}, result = [], warnings = [];
     const slot = (r, ready, dur) => { let t = ready; for (const [a, b] of busyOf[r]) { if (t + dur <= a + 1e-6) break; if (b > t) t = b; } return t; };
+    // Take back blocks booked after `mark` (used to re-plan steps that must start together).
+    const unbook = (mark) => { for (const b of blocks.splice(mark)) { const a = busyOf[b.row], j = a.indexOf(b._iv); if (j >= 0) a.splice(j, 1); if (b.key && byKey[b.key] === b) delete byKey[b.key]; } };
+    let syncFloor = null; // per batch: the earliest start, so steps with the same Order number start together
     const book = (r, start, dur, info) => {
-      busyOf[r].push([start, start + dur]); busyOf[r].sort((x, y) => x[0] - y[0]);
-      const b = { row: r, start, end: start + dur, ...info }; blocks.push(b); if (b.key) byKey[b.key] = b; return b;
+      const iv = [start, start + dur]; busyOf[r].push(iv); busyOf[r].sort((x, y) => x[0] - y[0]);
+      const b = { row: r, start, end: start + dur, ...info, _iv: iv }; blocks.push(b); if (b.key) byKey[b.key] = b; return b;
     };
     // Shift hours: each person / machine works from their start time for their hours, on their working days, except dated days off.
     for (const x of D.resources) for (let d = 0; d < NDAYS; d++) {
@@ -60,7 +63,7 @@
     const place = (pool, dur, info, prev) => {
       const pin = pins && pins[info.key];
       if (pin && busyOf[pin.r]) return book(pin.r, pin.s, dur, { ...info, locked: true, prev: prev.map((p) => p.key) });
-      const ready = Math.max(floor, ...prev.map((p) => p.end)); const mv = moves[info.key]; let r, t;
+      const ready = Math.max(floor, info.minStart || 0, ...prev.map((p) => p.end)); const mv = moves[info.key]; let r, t;
       if (mv && pool.includes(mv.row)) { r = mv.row; t = slot(r, Math.max(ready, mv.start), dur); info.moved = true; info.snapped = t > mv.start + 1; }
       else ({ r, t } = best(pool, ready, dur));
       return book(r, t, dur, { ...info, prev: prev.map((p) => p.key) });
@@ -103,7 +106,7 @@
               let deps = o.deps;
               for (let p = 0; p < parts; p++) {
                 const lab = prev.length > 1 ? `${i + 1}/${prev.length}` : parts > 1 ? `part ${p + 1}/${parts}` : '';
-                deps = [place(pool, dur / parts, { key: `${id}|e${ei}|${i}|${p}`, d, n, label: x.name, kind: isRoot ? 'final' : 'prep', qty: q, batch: lab }, deps)];
+                deps = [place(pool, dur / parts, { key: `${id}|e${ei}|${i}|${p}`, d, n, label: x.name, kind: isRoot ? 'final' : 'prep', qty: q, batch: lab, bi: p === 0 ? i : null, minStart: p === 0 && syncFloor ? syncFloor[i] : 0 }, deps)];
               }
               return { cum: o.cum, deps };
             });
@@ -115,7 +118,7 @@
             for (let c = 0; c < cyc; c++) {
               const need = Math.min((c + 1) * x.cap, n.qty), qty = Math.min(x.cap, n.qty - c * x.cap);
               const src = prev.find((o) => o.cum >= need - EPS) || prev[prev.length - 1];
-              out.push({ cum: need, deps: [place(pool, x.min, { key: `${id}|e${ei}|${c}`, d, n, label: lab, kind: 'cook', qty, batch: `${c + 1}/${cyc}`, fill: qty / x.cap, mach: x.type }, src.deps)] });
+              out.push({ cum: need, deps: [place(pool, x.min, { key: `${id}|e${ei}|${c}`, d, n, label: lab, kind: 'cook', qty, batch: `${c + 1}/${cyc}`, fill: qty / x.cap, mach: x.type, bi: c, minStart: syncFloor ? syncFloor[c] : 0 }, src.deps)] });
             }
             prev = out;
           }
@@ -126,13 +129,25 @@
           const cs = [...new Set(outs.flatMap((o) => o.map((b) => b.cum)))].sort((a, b) => a - b);
           return cs.map((cm) => ({ cum: cm, deps: outs.flatMap((o) => (o.find((b) => b.cum >= cm - EPS) || o[o.length - 1]).deps) }));
         };
-        let gRank = null, gIn = prev, gOuts = [];
-        const flush = () => { if (gOuts.length) prev = gOuts.length > 1 ? merge(gOuts) : gOuts[0]; gOuts = []; };
-        n.seq.forEach((x, ei) => {
-          if (x.rank == null || x.rank !== gRank) { flush(); gRank = x.rank; gIn = prev; }
-          prev = gIn; runStep(x, ei); gOuts.push(prev);
-        });
-        flush();
+        const groups = [];
+        n.seq.forEach((x, ei) => { const g = groups[groups.length - 1]; if (g && x.rank != null && g[0][0].rank === x.rank) g.push([x, ei]); else groups.push([[x, ei]]); });
+        for (const g of groups) {
+          if (g.length === 1) { runStep(...g[0]); continue; }
+          // Same Order number: each batch of every step starts at the same time. Plan them, and if their starts differ,
+          // take them back and plan again from the latest start, until they line up.
+          const gIn = prev; let floors = null, outs = [], mark = blocks.length;
+          for (let it = 0; it < 8; it++) {
+            mark = blocks.length; outs = []; const starts = [];
+            for (const [x, ei] of g) { prev = gIn; const m0 = blocks.length; syncFloor = floors; runStep(x, ei); syncFloor = null; outs.push(prev);
+              const st = []; for (const b of blocks.slice(m0)) if (b.bi != null) st[b.bi] = b.start; starts.push(st); }
+            const nb = Math.max(0, ...starts.map((x) => x.length)); let ok = true; const nf = [];
+            for (let i = 0; i < nb; i++) { const ss = starts.map((x) => x[i]).filter((v) => v != null); nf[i] = Math.max(...ss, 0); if (ss.some((v) => Math.abs(v - nf[i]) > 0.5)) ok = false; }
+            if (ok || it === 7) break;
+            unbook(mark); floors = nf;
+          }
+          for (const b of blocks.slice(mark)) if (b.bi != null) b.grp = `${id}|g${g[0][1]}|${b.bi}`;
+          prev = merge(outs);
+        }
         finished[id] = prev.map((o) => ({ frac: o.cum / Q, deps: o.deps }));
       }
       const mine = blocks.filter((b) => b.d === d);
@@ -239,7 +254,7 @@
           <p class="note">Click a dish to pick it out on the calendar. Click an item name, or double-click a block, to open its Production settings. Locked dishes stay exactly where they are and everything else is planned around them.</p>
         </aside>`}
         <section class="card cal">
-          ${sb ? `<div class="calinfo" style="--c:${sb.d.colour}"><b>${esc(sb.d.name)}</b> · ${esc(sb.n.name)} (${esc(sb.n.order_no)}) · ${esc(sb.label)}${sb.batch ? ' ' + sb.batch : ''} · ${num(sb.qty, 2)} ${esc(sb.n.uom)}${sb.fill != null && sb.fill < 0.999 ? ` <span class="warn">${pct(sb.fill)} full</span>` : ''} · ${esc(sb.row)} · ${clock(sb.start)} to ${clock(sb.end)}${sb.moved ? ' · moved by hand' : ''}${sb.locked ? ' · locked' : ''}${sb.n.itemId ? ` · <button class="link" data-item="${sb.n.itemId}" data-name="${esc(sb.n.name)}">Production settings</button>` : ''} <button class="link" id="closeSel">Close</button></div>`
+          ${sb ? `<div class="calinfo" style="--c:${sb.d.colour}"><b>${esc(sb.d.name)}</b> · ${esc(sb.n.name)} (${esc(sb.n.order_no)}) · ${esc(sb.label)}${sb.batch ? ' ' + sb.batch : ''} · ${num(sb.qty, 2)} ${esc(sb.n.uom)}${sb.fill != null && sb.fill < 0.999 ? ` <span class="warn">${pct(sb.fill)} full</span>` : ''} · ${esc(sb.row)} · ${clock(sb.start)} to ${clock(sb.end)}${sb.moved ? ' · moved by hand' : ''}${sb.locked ? ' · locked' : ''}${sb.grp ? ' · starts with ' + blocks.filter((x) => x.grp === sb.grp && x !== sb).map((x) => esc(x.label) + ' (' + esc(x.row) + ')').join(', ') : ''}${sb.n.itemId ? ` · <button class="link" data-item="${sb.n.itemId}" data-name="${esc(sb.n.name)}">Production settings</button>` : ''} <button class="link" id="closeSel">Close</button></div>`
             : `<div class="calinfo muted">Tap a block to see its order of work, double-tap it to open its Production settings. Tap a dish above to pick it out.${D.canEdit ? ' Drag a block to another time, person or machine.' : ''}</div>`}
           <div class="calscroll"><div class="calgrid" style="width:${W + 150}px">
             <div class="calhead"><div class="lab0">Week of ${esc(D.days[0].label)}</div>${shown.map((i) => { const due = dishes.filter((d) => d.dueIdx === i); return `<div class="dayh ${due.length ? 'due' : ''} ${i === D.todayIdx ? 'today' : ''}" style="width:${dayW}px"><b>${esc(D.days[i].label)}${due.length ? ' · ' + due.length + ' due' : ''}</b>${due.length ? (() => { const nl = due.filter((d) => isLocked(d.id)).length; return D.canEdit ? `<button class="daylock ${nl === due.length ? 'on' : ''}" data-lockday="${i}" title="${nl === due.length ? 'Unlock every dish due this day' : 'Lock every dish due this day'}">🔒 ${nl}/${due.length}</button>` : `<span class="daylock ${nl === due.length ? 'on' : ''}">🔒 ${nl}/${due.length}</span>`; })() : ''}<div class="ticks">${Array.from({ length: END - START }, (_, k) => START + k).filter((h) => zoom > 1 || (h - START) % 2 === 0).map((h) => `<span style="left:${((h - START) / (END - START)) * 100}%">${h > 12 ? h - 12 : h}</span>`).join('')}</div></div>`; }).join('')}</div>
@@ -272,6 +287,7 @@
         const up = (k) => { if (chain.has(k)) return; chain.add(k); (byKey[k]?.prev || []).forEach(up); }; up(sb.key);
         const kids = {}; blocks.forEach((x) => (x.prev || []).forEach((pk) => (kids[pk] = kids[pk] || []).push(x.key)));
         const down = (k) => (kids[k] || []).forEach((c) => { if (!chain.has(c)) { chain.add(c); down(c); } }); down(sb.key);
+        if (sb.grp) blocks.forEach((x) => { if (x.grp === sb.grp) chain.add(x.key); });
       }
       let out = '';
       for (const b of blocks) {
@@ -282,6 +298,13 @@
           const a = pos(pk, true), z = pos(b.key, false); if (!a || !z) continue; const mx = Math.max(24, Math.abs(z.x - a.x) / 2);
           out += `<path d="M${a.x} ${a.y} C${a.x + mx} ${a.y},${z.x - mx} ${z.y},${z.x} ${z.y}" stroke="${b.d.colour}" marker-end="url(#ah)"/>`;
         }
+      }
+      // Steps with the same Order number: a solid line joins the batches that start together.
+      const grps = {};
+      for (const b of blocks) if (b.grp && (sb ? chain.has(b.key) : focusDish && b.d.id === focusDish)) (grps[b.grp] = grps[b.grp] || []).push(b);
+      for (const k in grps) {
+        const ps = grps[k].map((b) => pos(b.key, false)).filter(Boolean).sort((a, z) => a.y - z.y);
+        for (let i = 1; i < ps.length; i++) out += `<path class="sync" d="M${ps[i - 1].x + 4} ${ps[i - 1].y} L${ps[i].x + 4} ${ps[i].y}" stroke="${grps[k][0].d.colour}"/><circle cx="${ps[i - 1].x + 4}" cy="${ps[i - 1].y}" r="3.5" fill="${grps[k][0].d.colour}"/><circle cx="${ps[i].x + 4}" cy="${ps[i].y}" r="3.5" fill="${grps[k][0].d.colour}"/>`;
       }
       svg.innerHTML = `<defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke"/></marker></defs>${out}`;
     } else svg.innerHTML = '';
@@ -477,6 +500,7 @@
 .pop iframe{flex:1;border:0;width:100%}
 .links{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
 .links path{fill:none;stroke-width:1.6;stroke-dasharray:5 4;opacity:.9}
+.links path.sync{stroke-width:2.5;stroke-dasharray:none;opacity:1}
 @media (max-width:1100px){.calwrap{grid-template-columns:minmax(0,1fr)}.calwrap.noorders{grid-template-columns:minmax(0,1fr)}
 .orders{max-height:none;position:static}.pc .tiles{grid-template-columns:1fr}}
 `;
