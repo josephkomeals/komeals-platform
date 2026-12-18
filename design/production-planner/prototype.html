@@ -1,0 +1,644 @@
+<title>Production Planner Prototype</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+/* VOICE work: an internal kitchen tool, same as the rest of the KoMeals Platform
+   IDEA the real app screen (Zoho Inventory style shell), clickable, with example data
+   PICTURE the load meter per staff pool / machine, live as numbers change
+   COLOUR platform tokens: neutral blue, green done, orange draft/near, red over
+   TYPE Inter throughout
+   LAYOUT sidebar + page; phone: sidebar becomes a top strip, tables scroll */
+:root{color-scheme:light dark;--bg:light-dark(#f6f7fb,#11151d);--card:light-dark(#fff,#1a202b);--ink:light-dark(#1c2230,#e7eaf0);--muted:light-dark(#5b6475,#9aa3b5);--line:light-dark(#e3e6ee,#2a3140);--row:light-dark(#eef0f5,#232a37);--field:light-dark(#d5d9e3,#3a4354);--blue:light-dark(#2f6fdb,#5b8ff0);--blue-dark:light-dark(#1f55b3,#86abf5);--blue-soft:light-dark(#e4ecfb,#1d2c4a);--green:light-dark(#1f7a4a,#5fcf8f);--green-soft:light-dark(#e3f4ea,#163325);--orange:light-dark(#8a4b00,#f0a54a);--orange-soft:light-dark(#fdf0dc,#3a2a12);--red:light-dark(#b42318,#f37b70);--red-soft:light-dark(#fde8e7,#3d1c1a);--side:#1d2433;--side-hover:#2b3447}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);font:14px/1.45 Inter,system-ui,sans-serif;color:var(--ink);overflow-x:clip}
+a{color:var(--blue)}
+.app{display:flex;min-height:100vh}
+.side{flex:0 0 210px;background:var(--side);padding:16px 12px;display:flex;flex-direction:column;gap:2px}
+.brand{color:#fff;font-weight:600;font-size:16px;padding:6px 14px 18px}.brand span{color:#8fa0bf;font-weight:400}
+.nav{padding:9px 14px;border-radius:6px;color:#c9cfdc;text-decoration:none;display:block}
+.nav:hover{background:var(--side-hover);color:#fff}
+.nav.on,.nav.on:hover{background:var(--blue);color:#fff}
+.nav.soon{color:#6b7690;pointer-events:none}
+.section{color:#8fa0bf;font-size:12px;padding:18px 14px 6px}
+main{flex:1 1 auto;display:flex;flex-direction:column}
+.top{background:var(--card);border-bottom:1px solid var(--line);padding:12px 28px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.top .grow{flex:1}
+.proto{font-size:12px;padding:3px 9px;border-radius:999px;background:var(--blue-soft);color:var(--blue-dark)}
+.env{font-size:12px;padding:3px 9px;border-radius:999px;background:var(--orange-soft);color:var(--orange)}
+.avatar{width:34px;height:34px;border-radius:50%;background:var(--blue-soft);color:var(--blue-dark);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600}
+.page{padding:24px 28px 48px;display:flex;flex-direction:column;gap:20px;max-width:1240px}
+h1{margin:0;font-size:26px;font-weight:600;letter-spacing:-.01em;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+h2{margin:0;font-size:16px;font-weight:600}
+.sub{margin:4px 0 0;color:var(--muted)}
+.crumb{margin:0 0 2px;font-size:13px}
+.head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px}
+.card-h{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.card-h h2{flex:1}
+.card-b{padding:16px 18px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-weight:500;color:var(--muted);font-size:13px;padding:10px 14px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 14px;border-bottom:1px solid var(--row);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.small{font-size:12px;color:var(--muted)}
+.pill{font-size:12px;padding:3px 9px;border-radius:999px;white-space:nowrap;display:inline-block;background:var(--row);color:var(--muted);font-weight:500}
+.pill.green{background:var(--green-soft);color:var(--green)}.pill.orange{background:var(--orange-soft);color:var(--orange)}.pill.red{background:var(--red-soft);color:var(--red)}
+.btn{height:36px;padding:0 14px;border:0;border-radius:6px;background:var(--blue);color:#fff;font:inherit;font-weight:500;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;white-space:nowrap}
+.btn:hover{background:var(--blue-dark)}
+.btn.ghost{background:var(--card);color:var(--ink);border:1px solid var(--field)}
+.btn.sm{height:30px;padding:0 10px;font-size:13px}
+input,select{height:34px;border:1px solid var(--field);border-radius:6px;padding:0 8px;font:inherit;font-size:14px;background:var(--card);color:var(--ink)}
+input.num{width:64px;text-align:right;font-variant-numeric:tabular-nums}
+input.wide{width:84px}
+input:disabled{border-color:transparent;background:transparent;color:var(--ink);opacity:1}
+input:focus,select:focus{outline:2px solid var(--blue);outline-offset:-1px}
+.changed{background:var(--orange-soft)!important}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.tile{padding:14px 16px}.tile .k{font-size:13px;color:var(--muted)}.tile .v{font-size:24px;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums}
+.tile .d{font-size:13px;color:var(--muted);margin-top:2px}
+.meters{display:flex;flex-direction:column;gap:14px}
+.meter{display:grid;grid-template-columns:minmax(120px,190px) 1fr 120px;gap:14px;align-items:center}
+.meter .nm{font-weight:500}.meter .nm small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+.track{position:relative;height:26px;background:var(--row);border-radius:6px;overflow:hidden}
+.fill{position:absolute;inset:0 auto 0 0;border-radius:6px;transition:width .35s ease}
+.fill.green{background:var(--green)}.fill.orange{background:#e08a1e}.fill.red{background:var(--red)}
+.cap{position:absolute;top:0;bottom:0;width:2px;background:var(--ink);opacity:.55}
+.track .lbl{position:absolute;left:10px;top:0;line-height:26px;font-size:12px;color:#fff;font-weight:600;white-space:nowrap}
+.meter .val{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.msg{padding:10px 14px;border-radius:6px;background:var(--orange-soft);color:var(--orange);margin:0}
+.msg.ok{background:var(--green-soft);color:var(--green)}
+.days label{display:inline-flex;align-items:center;gap:3px;margin-right:6px;font-size:13px;white-space:nowrap}
+.days input{height:auto}
+.note{font-size:13px;color:var(--muted);margin:0}
+details.how{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 18px}
+details.how summary{cursor:pointer;font-weight:500}
+details.how ol{margin:10px 0 2px;padding-left:20px;color:var(--muted)}
+details.how li{margin-bottom:4px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tabs a{padding:8px 14px;text-decoration:none;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px;font-weight:500}
+.tabs a.on{color:var(--blue);border-color:var(--blue)}
+.sr{border-top:1px solid var(--line)}
+.sr:first-of-type{border-top:0}
+.sr-h{padding:12px 18px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:color-mix(in srgb,var(--row) 45%,transparent)}
+.sr-h b{font-size:15px;flex:1}
+.lab{font-size:12px;color:var(--muted);padding:10px 18px 0;font-weight:500}
+.fillbar{display:inline-flex;gap:3px;vertical-align:middle}
+.fillbar i{display:block;width:16px;height:14px;border-radius:3px;background:var(--green);position:relative;overflow:hidden}
+.fillbar i.part{background:var(--row)}
+.fillbar i.part b{position:absolute;inset:0 auto 0 0;background:#e08a1e}
+.tip{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 16px;border-radius:8px;background:var(--blue-soft);color:var(--blue-dark)}
+.tip span{flex:1 1 260px}
+.tipcell{font-size:13px;color:var(--blue-dark)}
+.link{background:none;border:0;padding:0;color:var(--blue);font:inherit;font-size:13px;cursor:pointer;text-decoration:underline}
+input.txt{width:170px}
+select.sel{height:34px}
+.calbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--field);background:var(--card);color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
+.chip i{width:10px;height:10px;border-radius:3px;background:var(--c)}
+.chip.on{border-color:var(--c);box-shadow:inset 0 0 0 1px var(--c);font-weight:600}
+.calwrap{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;align-items:start}
+.orders{max-height:900px;overflow:auto}
+.ord{border-top:1px solid var(--line);padding:12px 16px;border-left:4px solid var(--c)}
+.ord-h{display:flex;flex-direction:column;gap:3px;margin-bottom:8px}
+.ord-h b{color:var(--c);font-size:15px}
+.ord-h .pill{align-self:flex-start}
+.mo{display:flex;gap:10px;align-items:flex-start;padding:7px 8px;border:1px solid color-mix(in srgb,var(--c) 45%,var(--line));border-radius:8px;margin-top:6px;background:color-mix(in srgb,var(--c) 7%,var(--card));font-size:13px}
+.mo.fin{background:color-mix(in srgb,var(--c) 22%,var(--card))}
+.mo .no{font-size:11px;font-weight:600;background:var(--card);border:1px solid var(--line);border-radius:4px;padding:1px 5px;white-space:nowrap;margin-top:1px}
+.warn{color:var(--orange);font-weight:600}
+.cal{overflow:hidden}
+.calinfo{padding:10px 16px;border-bottom:1px solid var(--line);font-size:13px;border-left:4px solid var(--c,transparent);min-height:41px}
+.calscroll{overflow-x:auto}
+.calgrid{position:relative}
+.calhead,.calrow{display:flex}
+.lab0{flex:0 0 150px;width:150px;padding:8px 12px;position:sticky;left:0;background:var(--card);z-index:2;border-right:1px solid var(--line);display:flex;flex-direction:column;justify-content:center}
+.calhead .lab0{color:var(--muted);font-size:13px}
+.dayh{border-right:1px solid var(--line);padding:8px 0 0 6px;font-size:13px}
+.dayh.due b{color:var(--red)}
+.ticks{position:relative;height:18px;font-size:11px;color:var(--muted)}
+.ticks span{position:absolute;top:2px}
+.calsec{padding:6px 12px;background:var(--row);font-size:13px;font-weight:600;color:var(--muted);position:sticky;left:0}
+.calrow{border-top:1px solid var(--row);height:52px}
+.calrow .lab0 .small{font-size:12px}
+.lane{position:relative;background-image:repeating-linear-gradient(90deg,transparent 0 calc(var(--dw,260px) - 1px),var(--line) calc(var(--dw,260px) - 1px) var(--dw,260px))}
+.blk{position:absolute;top:7px;height:38px;border-radius:6px;border:2px solid var(--c);background:color-mix(in srgb,var(--c) 14%,var(--card));color:var(--ink);font:inherit;font-size:12px;display:flex;align-items:center;gap:5px;padding:0 5px;overflow:hidden;white-space:nowrap;cursor:pointer;text-align:left}
+.blk.cook{background:color-mix(in srgb,var(--c) 30%,var(--card))}
+.blk.final{background:var(--c);color:#fff}
+.blk .no{font-size:11px;font-weight:700;background:var(--card);color:var(--ink);border-radius:3px;padding:0 4px}
+.blk .tx{overflow:hidden;text-overflow:ellipsis}
+.seg{display:inline-flex;border:1px solid var(--field);border-radius:6px;overflow:hidden}
+.seg button{height:30px;padding:0 10px;border:0;background:var(--card);color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
+.seg button.on{background:var(--blue);color:#fff}
+.btn.pressed{background:var(--blue-soft);color:var(--blue-dark);border-color:var(--blue)}
+.seq{list-style:none;margin:0;padding:0;counter-reset:st}
+.seq .mo{position:relative}
+.links{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
+.links path{fill:none;stroke-width:1.6;stroke-dasharray:5 4;opacity:.9}
+.calrow{height:58px}
+.blk{height:44px;top:7px;cursor:grab;touch-action:none;user-select:none;align-items:center}
+.blk .no{flex:none}
+.blk .tx{display:flex;flex-direction:column;line-height:1.15;min-width:0}
+.blk .tx b,.blk .tx span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.blk .tx span{font-size:11px;opacity:.85}
+.blk.moved::after{content:"";position:absolute;right:3px;top:3px;width:6px;height:6px;border-radius:50%;background:var(--ink)}
+.blk.final.moved::after{background:#fff}
+.blk.dragging{opacity:.85;z-index:5;cursor:grabbing;box-shadow:0 6px 16px rgba(0,0,0,.25)}
+.offblk{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(135deg,var(--row) 0 6px,transparent 6px 12px);color:var(--muted);font-size:12px;display:flex;align-items:center;justify-content:center}
+.blk.sel{outline:3px solid var(--ink);outline-offset:1px;z-index:1}
+.blk.dim{opacity:.18}
+@media (max-width:1000px){.calwrap{grid-template-columns:minmax(0,1fr)}.orders{max-height:none}}
+@media (prefers-reduced-motion:reduce){.fill{transition:none}}
+@media (max-width:760px){.app{flex-direction:column}.side{flex:none;flex-direction:row;flex-wrap:wrap;padding:8px max(16px,env(safe-area-inset-left,0px))}.section,.brand,.nav.soon{display:none}.top,.page{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}.card-h .small{flex-basis:100%}.meter{grid-template-columns:1fr 90px}.meter .track{grid-column:1/-1;grid-row:2}th,td{padding:8px 8px}}
+</style>
+
+<div class="app">
+  <nav class="side" aria-label="Main">
+    <div class="brand">KoMeals <span>Platform</span></div>
+    <a class="nav" href="#home" onclick="return false">Home</a>
+    <span class="nav soon">Inventory</span>
+    <a class="nav on" id="nav-prod" href="#weeks">Production</a>
+    <span class="nav soon">Planner</span>
+    <span class="nav soon">Sales</span>
+    <span class="nav soon">Purchases</span>
+    <div class="section">Team</div>
+    <span class="nav soon">My day</span>
+    <span class="nav soon">Daily checks</span>
+  </nav>
+  <main>
+    <div class="top">
+      <span class="proto">Prototype · example data, nothing is saved</span>
+      <div class="grow"></div>
+      <span class="env">Test database</span>
+      <span style="color:var(--muted)">Joseph</span>
+      <div class="avatar" aria-hidden="true">J</div>
+    </div>
+    <div class="page" id="page"></div>
+  </main>
+</div>
+
+<script>
+{
+const DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+// ---- Teams and machines (the usual numbers). Names match Katana's operators and equipment.
+const resources=[
+  {id:1,name:'Kitchen staff',kind:'staff'},
+  {id:3,name:'iCombi',kind:'machine'},
+  {id:4,name:'iVario',kind:'machine'},
+  {id:5,name:'Blast chiller',kind:'machine'},
+];
+// Each person and each machine, by name. Recipes ask for a type of machine (any iCombi); the calendar picks which one.
+const P_=(name,hours,days,auto=true)=>({name,hours,days,auto});
+const people=[P_('Jorgina',9,'12345'),P_('Mohand',9,'12345'),P_('Ali',9,'12345'),P_('Abdul',9,'12345'),P_('Yosef',9,'12345'),P_('Micky',9,'12345',false)];
+const M_=(name,type,hours,days)=>({name,type,hours,days});
+const machines=[M_('iCombi 110',3,9,'12345'),M_('iCombi 111',3,9,'12345'),M_('iVario 1',4,9,'12345'),M_('iVario 2',4,9,'12345'),M_('Blast chiller',5,9,'12345')];
+const K=1,OV=3,VA=4,CH=5;
+// ---- Recipes: sub-recipes, each with hands-on tasks and machine steps
+// task: minutes per `per` portions (+ setup once per production run), done by a team
+// step: a machine that takes `cap` portions per cycle, for `min` minutes per cycle
+// Prep times, plate and pack times are the ones on next week's Katana MOs. Machine loads are examples to replace.
+const T=(name,team,setup,min,per,who)=>({name,team,setup,min,per,who});
+const S=(res,cap,min,load)=>({res,cap,min,load});
+const dishes=[
+  {id:1,name:'Moroccan Salmon',colour:'#2b6cb0',usual:900,so:'SO-301/1',due:2,subs:[
+    {name:'Moroccan Salmon batch',mo:'MO-1507',amt:'135 kg',tasks:[T('Prep',K,65,0,100)],steps:[S(OV,240,40,'15 trays × 16 slices'),S(CH,480,90,'30 trays')]},
+    {name:'Moroccan Sauce batch',mo:'MO-1509',amt:'135 kg',tasks:[T('Prep',K,60,0,100)],steps:[S(VA,900,45,'one pan')]},
+    {name:'Basmati rice',mo:'MO-1510',amt:'162 kg',tasks:[T('Prep',K,19,0,100)],steps:[S(OV,210,35,'15 trays × 14 portions')]},
+    {name:'Plate & pack',mo:'SO-301/1',final:true,tasks:[T('Plate',K,0,50,100),T('Pack',K,0,27,100)],steps:[]}]},
+  {id:2,name:'Chicken Goujons',colour:'#c77c02',usual:600,so:'SO-301/3',due:2,subs:[
+    {name:'Goujon strips batch',mo:'MO-1518',amt:'96 kg',tasks:[T('Prep',K,95,0,100)],steps:[S(OV,160,25,'10 trays × 16'),S(CH,480,90,'30 trays')]},
+    {name:'Sautéed sweet potato',mo:'MO-1522',amt:'60 kg',tasks:[T('Prep',K,60,0,100)],steps:[S(OV,300,35,'15 trays × 20')]},
+    {name:'Sautéed potato',mo:'MO-1524',amt:'60 kg',tasks:[T('Prep',K,133,0,100)],steps:[S(OV,300,35,'15 trays × 20')]},
+    {name:'Honey glazed carrots',mo:'MO-1525',amt:'48 kg',tasks:[T('Prep',K,24,0,100)],steps:[S(VA,600,30,'one pan')]},
+    {name:'Plate & pack',mo:'SO-301/3',final:true,tasks:[T('Plate',K,0,80,100,'Jorgina'),T('Pack',K,0,27,100)],steps:[]}]},
+  {id:3,name:'Fish Fingers',colour:'#c53030',usual:600,so:'SO-301/2',due:4,subs:[
+    {name:'Fish finger pane',mo:'MO-1511',amt:'90 kg',tasks:[T('Prep',K,185,0,100)],steps:[S(OV,200,20,'10 trays × 20'),S(CH,480,90,'30 trays')]},
+    {name:'Sautéed potato',mo:'MO-1515',amt:'108 kg',tasks:[T('Prep',K,133,0,100)],steps:[S(OV,300,35,'15 trays × 20')]},
+    {name:'Tartare sauce',mo:'MO-1516',amt:'18 kg',tasks:[T('Prep',K,54,0,100)],steps:[]},
+    {name:'Honey glazed carrots',mo:'MO-1517',amt:'48 kg',tasks:[T('Prep',K,24,0,100)],steps:[S(VA,600,30,'one pan')]},
+    {name:'Plate & pack',mo:'SO-301/2',final:true,tasks:[T('Plate',K,0,80,100),T('Pack',K,0,27,100)],steps:[]}]},
+  {id:4,name:'Braised Beef',colour:'#6b46c1',usual:300,so:'SO-301/4',due:4,subs:[
+    {name:'Pot roast batch',mo:'MO-1526',amt:'39 kg',tasks:[T('Prep',K,150,0,100)],steps:[S(VA,150,180,'one pan'),S(CH,480,90,'30 trays')]},
+    {name:'Onion gravy',mo:'MO-1528',amt:'36 kg',tasks:[T('Prep',K,60,0,100)],steps:[S(VA,400,60,'one pan')]},
+    {name:'Mashed potatoes',mo:'MO-1531',amt:'60 kg',tasks:[T('Prep',K,90,0,100,'Mohand')],steps:[S(VA,300,40,'one pan')]},
+    {name:'Plate & pack',mo:'SO-301/4',final:true,tasks:[T('Plate',K,0,100,100),T('Pack',K,0,22,100)],steps:[]}]},
+];
+const defHours=(r,d)=>(r.kind==='staff'?people.filter(p=>p.auto):machines.filter(m=>m.type===r.id)).filter(x=>x.days.includes(String(d))).reduce((t,x)=>t+x.hours,0);
+const members=r=>r.kind==='staff'?people.filter(p=>p.auto).map(p=>p.name):machines.filter(m=>m.type===r.id).map(m=>m.name);
+const resName=id=>resources.find(r=>r.id==id)?.name??'?';
+
+// ---- Time maths for one dish at a given number of portions
+const cyclesFor=(p,cap)=>p>0?Math.ceil(p/cap-1e-9):0;
+function dishTime(d,p){
+  const mins={};const add=(r,m)=>mins[r]=(mins[r]||0)+m;const lines=[];
+  for(const s of d.subs){
+    for(const t of s.tasks){const m=p>0?t.setup+t.min*p/t.per:0;add(t.team,m);lines.push({sub:s,t,m})}
+    for(const st of s.steps){const c=cyclesFor(p,st.cap),last=c?(p-(c-1)*st.cap)/st.cap:0;add(st.res,c*st.min);lines.push({sub:s,st,c,last,m:c*st.min})}
+  }
+  return {mins,lines};
+}
+// Suggest filling a part-full last cycle: prefer options that need no extra machine time, then the emptiest cycle.
+// Only suggests going up by at most a quarter of the batch.
+function suggest(d,p){
+  if(p<=0)return null;
+  const now=dishTime(d,p);
+  const opts=now.lines.filter(l=>l.st&&l.last<0.9).map(l=>{
+    const up=l.c*l.st.cap;if(up<=p||up>p*1.25)return null;
+    const then=dishTime(d,up);
+    const extra=resources.filter(r=>r.kind==='machine'&&(then.mins[r.id]||0)>(now.mins[r.id]||0)+1e-6);
+    return {up,step:l,extraMin:extra.reduce((t,r)=>t+(then.mins[r.id]||0)-(now.mins[r.id]||0),0),
+      extraMachines:extra.map(r=>`${resName(r.id).toLowerCase()} +${num((then.mins[r.id]||0)-(now.mins[r.id]||0))} min`),
+      staff:resources.filter(r=>r.kind==='staff').reduce((t,r)=>t+(then.mins[r.id]||0)-(now.mins[r.id]||0),0)};
+  }).filter(Boolean).sort((a,b)=>a.extraMin-b.extraMin||a.step.last-b.step.last);
+  return opts[0]||null;
+}
+
+// ---- Example weeks
+const weeks=[
+  {id:3,start:'2026-12-07',status:'draft',notes:'Micky off Thursday. One iCombi being serviced Tuesday.',hours:{},portions:{}},
+  {id:2,start:'2026-11-30',status:'locked',notes:'Normal week.',lockedBy:'Joseph',lockedAt:'27 Nov 2026, 16:40',hours:{},portions:{}},
+  {id:1,start:'2026-11-23',status:'locked',notes:'',lockedBy:'Faigy',lockedAt:'20 Nov 2026, 11:05',hours:{},portions:{}},
+];
+const fillWeek=w=>{for(const r of resources)for(let d=1;d<=7;d++)w.hours[r.id+':'+d]=defHours(r,d);for(const x of dishes)w.portions[x.id]=x.usual};
+weeks.forEach(fillWeek);
+const w3=weeks[0];w3.hours['1:4']=36;w3.hours['3:2']=9;
+
+// ---- Week capacity: add up every dish's time, trim where a team/machine is over
+// Trim/extend in whole cycles of the smallest machine step on that resource (or any machine step; 10 portions if none)
+const stepOf=(d,res)=>{const all=d.subs.flatMap(s=>s.steps),on=all.filter(x=>x.res===res);const c=(on.length?on:all).map(x=>x.cap);return c.length?Math.min(...c):10};
+function plan(w){
+  const ds=dishes,rs=resources;
+  const avail=new Map(rs.map(r=>{let a=0;for(let d=1;d<=7;d++)a+=w.hours[r.id+':'+d]??defHours(r,d);return [r.id,a*60]}));
+  const want=new Map(ds.map(d=>[d.id,w.portions[d.id]??0]));
+  const total=fit=>{const u=new Map(rs.map(r=>[r.id,0]));for(const d of ds){const m=dishTime(d,fit.get(d.id)).mins;for(const k in m)u.set(+k,u.get(+k)+m[k])}return u};
+  const need=total(want);
+  const loads=rs.map(r=>{const a=avail.get(r.id),n=need.get(r.id);return {r,avail:a/60,need:n/60,load:n===0?0:a<=0?Infinity:n/a}});
+  const worst=loads.reduce((a,l)=>l.load>(a?.load??0)?l:a,null);
+  const fit=new Map(want);
+  for(let g=0;g<2000;g++){
+    const u=total(fit);
+    const over=rs.filter(r=>u.get(r.id)>avail.get(r.id)+1e-6).sort((a,b)=>u.get(b.id)/avail.get(b.id)-u.get(a.id)/avail.get(a.id))[0];
+    if(!over)break;
+    const pick=ds.filter(d=>fit.get(d.id)>0&&(dishTime(d,fit.get(d.id)).mins[over.id]||0)>0)
+      .sort((a,b)=>fit.get(b.id)/want.get(b.id)-fit.get(a.id)/want.get(a.id))[0];
+    if(!pick)break;
+    const st=stepOf(pick,over.id),cur=fit.get(pick.id);fit.set(pick.id,Math.max(0,(Math.ceil(cur/st-1e-9)-1)*st));
+  }
+  const used=total(fit);
+  const rows=ds.map(d=>{const wnt=want.get(d.id),f=fit.get(d.id);
+    // room for extra: whole machine cycles of this dish that still fit in what is left
+    const st=stepOf(d);let extra=0;
+    for(let k=1;k<=60;k++){const tryP=(Math.floor(f/st)+k)*st,a=dishTime(d,f).mins,b=dishTime(d,tryP).mins;
+      if(rs.every(r=>used.get(r.id)-(a[r.id]||0)+(b[r.id]||0)<=avail.get(r.id)+1e-6))extra=tryP-f;else break}
+    const tm=dishTime(d,wnt);
+    const cyc=tm.lines.filter(l=>l.st).map(l=>({name:resName(l.st.res),c:l.c,last:l.last,sub:l.sub.name}));
+    return {d,want:wnt,can:Math.min(wnt,f),extra,cyc,tip:suggest(d,wnt)}});
+  const wt=rows.reduce((t,r)=>t+r.want,0),cn=rows.reduce((t,r)=>t+r.can,0);
+  return {loads,rows,frac:wt>0?cn/wt:1,worst:worst&&worst.load>0?worst:null};
+}
+
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=(x,dp=1)=>isFinite(x)?x.toLocaleString('en-GB',{maximumFractionDigits:dp}):'–';
+const hm=m=>{m=Math.round(m);return m<60?m+' min':Math.floor(m/60)+' h'+(m%60?' '+m%60+' min':'')};
+const pct=x=>isFinite(x)?Math.round(x*100)+'%':'No time';
+const tone=l=>l>1?'red':l>0.9?'orange':'green';
+const fdate=s=>new Date(s+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+const status=w=>w.status==='locked'?'<span class="pill green">Locked</span>':'<span class="pill orange">Draft</span>';
+const fillbar=(c,last)=>c?`<span class="fillbar" title="Last cycle ${pct(last)} full">${Array.from({length:Math.min(c,8)},(_,i)=>i<c-1||last>=0.999?'<i></i>':`<i class="part"><b style="width:${last*100}%"></b></i>`).join('')}${c>8?' …':''}</span>`:'';
+const page=document.getElementById('page');
+const tabs=on=>`<nav class="tabs"><a href="#calendar" class="${on==='calendar'?'on':''}">Calendar</a><a href="#weeks" class="${on==='weeks'?'on':''}">Week plans</a><a href="#recipes" class="${on==='recipes'?'on':''}">Recipe times</a><a href="#setup" class="${on==='setup'?'on':''}">Teams &amp; machines</a></nav>`;
+const tipText=t=>`Make <b>${num(t.up,0)}</b> to fill the last ${esc(resName(t.step.st.res).toLowerCase())} cycle for ${esc(t.step.sub.name.toLowerCase())} (now ${pct(t.step.last)} full). ${t.extraMachines.length?'Also needs '+t.extraMachines.join(', ')+'.':'No extra machine time.'} About ${hm(t.staff)} more hands-on work.`;
+
+// ---- Week list
+function viewWeeks(){
+  page.innerHTML=`
+  <div><h1>Production planning</h1><p class="sub">What can we make next week, given our staff, machines and recipes?</p></div>${tabs('weeks')}
+  <section class="card"><div class="card-h"><h2>Plan a week</h2></div>
+    <form class="card-b" id="newweek" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+      <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)">Week starting (Monday)<input type="date" id="ws" value="2026-12-14"></label>
+      <button class="btn" type="submit">Start plan</button>
+      <span class="note">Starts with your usual hours and usual portions. Adjust them for that week.</span>
+    </form></section>
+  <section class="card scroll"><table><thead><tr><th>Week starting</th><th>Status</th><th>Fits</th><th>Notes</th></tr></thead><tbody>
+  ${weeks.map(w=>{const p=plan(w);return `<tr><td style="white-space:nowrap"><a href="#week-${w.id}">${fdate(w.start)}</a></td><td>${status(w)}</td>
+    <td><span class="pill ${p.frac>=1?'green':'red'}">${p.frac>=1?'All of it':pct(p.frac)}</span></td><td style="color:var(--muted)">${esc(w.notes)}</td></tr>`}).join('')}
+  </tbody></table></section>`;
+  document.getElementById('newweek').onsubmit=e=>{e.preventDefault();
+    const s=document.getElementById('ws').value;let w=weeks.find(x=>x.start===s);
+    if(!w){w={id:Math.max(...weeks.map(x=>x.id))+1,start:s,status:'draft',notes:'',hours:{},portions:{}};fillWeek(w);
+      weeks.unshift(w);weeks.sort((a,b)=>b.start.localeCompare(a.start))}
+    location.hash='week-'+w.id};
+}
+
+// ---- One week
+function viewWeek(w){
+  const ed=w.status==='draft';
+  page.innerHTML=`
+  <div class="head"><div><p class="crumb"><a href="#weeks">Production planning</a></p>
+    <h1>Week of ${fdate(w.start)} ${status(w)}</h1></div>
+    <div style="display:flex;gap:8px">${ed?'<button class="btn ghost" id="reset">Back to usual</button><button class="btn" id="lock">Lock plan</button>':'<button class="btn ghost" id="unlock">Edit</button>'}</div></div>
+  ${ed?'':`<p class="note">Locked ${esc(w.lockedAt)} by ${esc(w.lockedBy)}. Click Edit to unlock. Every change and lock is in the audit log.</p>`}
+  <div class="tiles" id="tiles"></div>
+  <section class="card"><div class="card-h"><h2>How busy each team and machine is</h2><span class="small">Line = all the hours available that week</span></div>
+    <div class="card-b meters" id="meters"></div></section>
+  <section class="card scroll"><div class="card-h"><h2>Dishes</h2><span class="small">Times come from each dish's <a href="#recipes">recipe times</a>. Blocks = machine cycles, orange = part-full last cycle</span></div>
+    <table><thead><tr><th>Dish</th><th class="n">Portions wanted</th><th>Machine cycles</th><th class="n">Can make</th><th class="n">Room for extra</th><th>Worth doing</th></tr></thead><tbody id="dish"></tbody></table></section>
+  <section class="card scroll"><div class="card-h"><h2>Hours available this week</h2><span class="small">Staff = people × hours on shift. Machines = machines × hours running</span></div>
+    <table><thead><tr><th>Team / machine</th>${DAYS.map(d=>`<th class="n">${d}</th>`).join('')}<th class="n">Total</th></tr></thead><tbody id="hrs"></tbody></table></section>
+  <section class="card"><div class="card-b"><label style="display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)">Notes
+    <input id="notes" value="${esc(w.notes)}" ${ed?'':'disabled'} placeholder="e.g. Micky off Thursday, oven service Tuesday" style="width:100%"></label></div></section>
+  <details class="how"><summary>How the numbers are worked out</summary><ol>
+    <li>Each dish is split into sub-recipes. Every sub-recipe has hands-on tasks (minutes per so many portions, plus setup) and machine steps (portions per cycle, minutes per cycle).</li>
+    <li>Machine cycles = portions ÷ portions per cycle, rounded up. A half-empty cycle takes as long as a full one.</li>
+    <li>All dishes are added up per team and machine, then compared with the hours available. Over 100% means it doesn't fit.</li>
+    <li>If anything is over, whole machine cycles are taken off the dishes that use it, a little from each in turn, until it fits. What's left is “Can make”.</li>
+    <li>“Worth doing” spots a part-full last cycle and says how many more portions would fill it, and what that costs in other time.</li>
+  </ol></details>`;
+  const hrs=document.getElementById('hrs');
+  hrs.innerHTML=resources.map(r=>`<tr><td style="white-space:nowrap">${esc(r.name)}<div class="small">${esc(members(r).join(', ')||'none set up')}</div></td>
+    ${DAYS.map((_,i)=>{const k=r.id+':'+(i+1);return `<td class="n" style="padding-left:4px;padding-right:4px"><input class="num" data-h="${k}" inputmode="decimal" value="${w.hours[k]}" ${ed?'':'disabled'}></td>`}).join('')}
+    <td class="n" data-tot="${r.id}"></td></tr>`).join('');
+  const dish=document.getElementById('dish');
+  dish.innerHTML=dishes.map(d=>`<tr data-d="${d.id}"><td style="min-width:150px"><a href="#recipe-${d.id}">${esc(d.name)}</a><div class="small">${d.subs.length} sub-recipes</div></td>
+    <td class="n"><input class="num wide" data-p="${d.id}" inputmode="decimal" value="${w.portions[d.id]}" ${ed?'':'disabled'}></td>
+    <td data-c="cyc" style="min-width:240px"></td><td class="n" data-c="can"></td><td class="n" data-c="ex"></td><td data-c="tip" style="min-width:200px"></td></tr>`).join('');
+  const update=()=>{
+    const p=plan(w);
+    document.getElementById('tiles').innerHTML=`
+      <div class="card tile"><div class="k">Fits this week</div><div class="v"><span class="pill ${p.frac>=1?'green':'red'}" style="font-size:20px">${p.frac>=1?'All of it':pct(p.frac)+' of portions'}</span></div>
+        <div class="d">${p.frac>=1?'Everything wanted can be made':'Add hours to '+esc(p.worst.r.name)+', or plan fewer of the dishes it holds back'}</div></div>
+      <div class="card tile"><div class="k">Busiest</div><div class="v">${p.worst?esc(p.worst.r.name):'–'}</div><div class="d">${p.worst?pct(p.worst.load)+' of its hours':'Nothing planned yet'}</div></div>
+      <div class="card tile"><div class="k">Portions</div><div class="v">${num(p.rows.reduce((s,r)=>s+r.can,0),0)} <span style="font-size:15px;color:var(--muted);font-weight:500">of ${num(p.rows.reduce((s,r)=>s+r.want,0),0)}</span></div><div class="d">Can make / wanted</div></div>`;
+    const max=Math.max(1.25,...p.loads.map(l=>isFinite(l.load)?l.load:1.25));
+    document.getElementById('meters').innerHTML=p.loads.map(l=>{const t=tone(l.load),wd=Math.min(100,(isFinite(l.load)?l.load:max)/max*100);
+      return `<div class="meter"><div class="nm">${esc(l.r.name)}<small>${num(l.need)} h needed of ${num(l.avail)} h</small></div>
+      <div class="track"><div class="fill ${t}" style="width:${wd}%"></div><div class="cap" style="left:${100/max}%"></div>${wd>12?`<span class="lbl">${pct(l.load)}</span>`:''}</div>
+      <div class="val"><span class="pill ${t}">${l.load>1?'Over by '+num(l.need-l.avail)+' h':num(Math.max(0,l.avail-l.need))+' h spare'}</span></div></div>`}).join('');
+    for(const r of p.rows){const tr=dish.querySelector(`[data-d="${r.d.id}"]`);
+      tr.querySelector('[data-c=cyc]').innerHTML=r.cyc.map(c=>`<div style="white-space:nowrap;font-size:13px">${fillbar(c.c,c.last)} ${esc(c.name)} ×${c.c} <span class="small">${esc(c.sub.toLowerCase())}</span></div>`).join('')||'<span class="muted">–</span>';
+      tr.querySelector('[data-c=can]').innerHTML=`<span class="pill ${r.can>=r.want?'green':'red'}">${num(r.can,0)}</span>`;
+      tr.querySelector('[data-c=ex]').innerHTML=r.extra>0?'+'+num(r.extra,0):'<span style="color:var(--muted)">0</span>';
+      tr.querySelector('[data-c=tip]').innerHTML=r.tip&&ed?`<div class="tipcell">Make ${num(r.tip.up,0)} to fill the last ${esc(resName(r.tip.step.st.res).toLowerCase())} cycle${r.tip.extraMachines.length?' (also '+esc(r.tip.extraMachines.join(', '))+')':''}. <button class="link" data-use="${r.d.id}" data-v="${r.tip.up}">Use ${num(r.tip.up,0)}</button></div>`:'<span class="muted">–</span>'}
+    for(const r of resources){let t=0;for(let d=1;d<=7;d++)t+=w.hours[r.id+':'+d];hrs.querySelector(`[data-tot="${r.id}"]`).textContent=num(t)+' h'}
+    page.querySelectorAll('input[data-h],input[data-p]').forEach(i=>{
+      const usual=i.dataset.h?defHours(resources.find(r=>r.id==i.dataset.h.split(':')[0]),+i.dataset.h.split(':')[1]):dishes.find(d=>d.id==i.dataset.p).usual;
+      i.classList.toggle('changed',+i.value!==usual);i.title=+i.value!==usual?'Usual: '+usual:''});
+  };
+  page.oninput=e=>{const i=e.target,v=Math.max(0,Number(i.value)||0);
+    if(i.dataset.h)w.hours[i.dataset.h]=v;else if(i.dataset.p)w.portions[i.dataset.p]=v;else if(i.id==='notes')w.notes=i.value;update()};
+  page.onclick=e=>{const b=e.target.closest('[data-use]');if(!b)return;w.portions[b.dataset.use]=+b.dataset.v;page.querySelector(`input[data-p="${b.dataset.use}"]`).value=b.dataset.v;update()};
+  const on=(id,f)=>{const b=document.getElementById(id);if(b)b.onclick=f};
+  on('lock',()=>{w.status='locked';w.lockedBy='Joseph';w.lockedAt=new Date().toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'});viewWeek(w)});
+  on('unlock',()=>{w.status='draft';viewWeek(w)});
+  on('reset',()=>{fillWeek(w);viewWeek(w)});
+  update();
+}
+
+// ---- Recipe list
+function viewRecipes(){
+  page.innerHTML=`<div><h1>Production planning</h1><p class="sub">How long each dish takes: hands-on tasks and machine cycles, per sub-recipe.</p></div>${tabs('recipes')}
+  <section class="card scroll"><table><thead><tr><th>Dish</th><th>Sub-recipes</th><th class="n">Usual a week</th><th class="n">Staff time</th><th>Machine time (usual week)</th></tr></thead><tbody>
+  ${dishes.map(d=>{const t=dishTime(d,d.usual).mins;return `<tr><td style="white-space:nowrap"><a href="#recipe-${d.id}">${esc(d.name)}</a></td>
+    <td style="color:var(--muted)">${d.subs.map(s=>esc(s.name)).join(', ')}</td><td class="n">${num(d.usual,0)}</td>
+    <td class="n">${hm(resources.filter(r=>r.kind==='staff').reduce((s,r)=>s+(t[r.id]||0),0))}</td>
+    <td style="font-size:13px">${resources.filter(r=>r.kind==='machine'&&t[r.id]).map(r=>`${esc(r.name)} ${hm(t[r.id])}`).join(' · ')}</td></tr>`}).join('')}
+  </tbody></table></section>
+  <p class="note">In the real version these link to the full recipe (ingredients, yields) once recipes are built, and sub-recipes like rice can be shared between dishes.</p>`;
+}
+
+// ---- One recipe: sub-recipes, tasks, machine steps, and a batch-size calculator
+function viewRecipe(d){
+  let p=d.usual;
+  const draw=()=>{
+    const t=dishTime(d,p),tip=suggest(d,p);
+    const staff=resources.filter(r=>r.kind==='staff'),mach=resources.filter(r=>r.kind==='machine'&&t.mins[r.id]);
+    page.innerHTML=`<div class="head"><div><p class="crumb"><a href="#recipes">Recipe times</a></p><h1>${esc(d.name)}</h1>
+      <p class="sub">Usually ${num(d.usual,0)} portions a week · ${d.subs.length} sub-recipes</p></div>
+      <label style="display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)">Try a batch of (portions)<input id="try" class="num wide" style="width:110px;font-size:16px" value="${p}" inputmode="numeric"></label></div>
+    <div class="tiles">
+      ${staff.map(r=>`<div class="card tile"><div class="k">${esc(r.name)}</div><div class="v">${hm(t.mins[r.id]||0)}</div><div class="d">person-time for ${num(p,0)}</div></div>`).join('')}
+      ${mach.map(r=>`<div class="card tile"><div class="k">${esc(r.name)}</div><div class="v">${hm(t.mins[r.id])}</div><div class="d">${t.lines.filter(l=>l.st&&l.st.res===r.id).reduce((s,l)=>s+l.c,0)} cycles</div></div>`).join('')}
+    </div>
+    ${tip?`<div class="tip"><span>${tipText(tip)}</span><button class="btn sm" id="usetip">Try ${num(tip.up,0)}</button></div>`:p>0?'<p class="msg ok">Every machine cycle is at least 90% full at this batch size.</p>':''}
+    <section class="card">${d.subs.map((s,si)=>`<div class="sr">
+      <div class="sr-h"><b>${esc(s.name)}</b><span class="small">${hm(t.lines.filter(l=>l.sub===s).reduce((a,l)=>a+l.m,0))} in total for ${num(p,0)}</span></div>
+      <div class="lab">Hands-on tasks</div>
+      <div class="scroll"><table><thead><tr><th>Task</th><th>Who does it</th><th class="n">Setup (min)</th><th class="n">Minutes</th><th class="n">per portions</th><th class="n">For ${num(p,0)}</th></tr></thead><tbody>
+      ${s.tasks.map((x,ti)=>`<tr><td><input class="txt" data-s="${si}" data-t="${ti}" data-f="name" value="${esc(x.name)}"></td>
+        <td><select class="sel" data-s="${si}" data-t="${ti}" data-f="who"><option value="">Anyone free</option>${people.map(pp=>`<option value="${esc(pp.name)}" ${pp.name===x.who?'selected':''}>${esc(pp.name)}</option>`).join('')}</select></td>
+        <td class="n"><input class="num" data-s="${si}" data-t="${ti}" data-f="setup" value="${x.setup}" inputmode="decimal"></td>
+        <td class="n"><input class="num" data-s="${si}" data-t="${ti}" data-f="min" value="${x.min}" inputmode="decimal"></td>
+        <td class="n"><input class="num" data-s="${si}" data-t="${ti}" data-f="per" value="${x.per}" inputmode="decimal"></td>
+        <td class="n">${hm(p>0?x.setup+x.min*p/x.per:0)}</td></tr>`).join('')}
+      <tr><td colspan="6"><button class="link" data-add="task" data-s="${si}">+ Add task</button></td></tr></tbody></table></div>
+      <div class="lab">Machine steps</div>
+      <div class="scroll"><table><thead><tr><th>Which machine</th><th class="n">Portions per cycle</th><th class="n">Minutes per cycle</th><th>Cycles for ${num(p,0)}</th><th class="n">Machine time</th></tr></thead><tbody>
+      ${s.steps.map((x,xi)=>{const c=cyclesFor(p,x.cap),last=c?(p-(c-1)*x.cap)/x.cap:0;return `<tr>
+        <td><select class="sel" data-s="${si}" data-x="${xi}" data-f="mach">${resources.filter(r=>r.kind==='machine').map(r=>`<optgroup label="${esc(r.name)}"><option value="t:${r.id}" ${r.id===x.res&&!x.unit?'selected':''}>Any free ${esc(r.name)}</option>${machines.filter(m=>m.type===r.id).map(m=>`<option value="m:${esc(m.name)}" ${x.unit===m.name?'selected':''}>${esc(m.name)}</option>`).join('')}</optgroup>`).join('')}</select></td>
+        <td class="n"><input class="num" data-s="${si}" data-x="${xi}" data-f="cap" value="${x.cap}" inputmode="decimal"></td>
+        <td class="n"><input class="num" data-s="${si}" data-x="${xi}" data-f="min" value="${x.min}" inputmode="decimal"></td>
+        <td style="white-space:nowrap">${fillbar(c,last)} ${c} ${c===1?'cycle':'cycles'}${c&&last<0.999?`<span class="small"> · last ${pct(last)} full</span>`:''}</td>
+        <td class="n">${hm(c*x.min)}</td></tr>`}).join('')||'<tr><td colspan="5" class="small">No machines for this step</td></tr>'}
+      <tr><td colspan="5"><button class="link" data-add="step" data-s="${si}">+ Add machine step</button></td></tr></tbody></table></div>
+    </div>`).join('')}</section>
+    <p class="note">Pick who does each task and which machine runs each step, or leave it on “Anyone free” and the calendar chooses. Tasks scale with portions (e.g. 15 min per 40 portions), plus setup time once per run. Machine time goes up in whole cycles. In the real version each change is saved with the audit log, and later the times can be checked against how long make orders actually took.</p>`;
+    const inp=document.getElementById('try');
+    inp.oninput=()=>{p=Math.max(0,Math.round(+inp.value||0));const pos=inp.selectionStart;draw();const n=document.getElementById('try');n.focus();try{n.setSelectionRange(pos,pos)}catch(e){}};
+    const ut=document.getElementById('usetip');if(ut)ut.onclick=()=>{p=tip.up;draw()};
+  };
+  page.onchange=e=>{const el=e.target,s=d.subs[el.dataset.s];if(!s||!el.dataset.f)return;
+    const o=el.dataset.t!==undefined?s.tasks[el.dataset.t]:s.steps[el.dataset.x];if(!o)return;
+    const f=el.dataset.f;
+    if(f==='who')o.who=el.value||undefined;
+    else if(f==='mach'){const [k,v]=[el.value.slice(0,2),el.value.slice(2)];if(k==='t:'){o.res=+v;o.unit=undefined}else{const m=machines.find(x=>x.name===v);o.res=m.type;o.unit=m.name}}
+    else o[f]=f==='name'?el.value:Math.max(f==='cap'||f==='per'?1:0,+el.value||0);draw()};
+  page.onclick=e=>{const b=e.target.closest('[data-add]');if(!b)return;const s=d.subs[b.dataset.s];
+    if(b.dataset.add==='task')s.tasks.push(T('New task',K,0,20,100));else s.steps.push(S(OV,100,30));draw()};
+  draw();
+}
+
+// ---- Teams and machines: every person and machine by name
+function viewSetup(){
+  const dayBoxes=(x,k)=>DAYS.map((d,i)=>`<label><input type="checkbox" data-${k}="${i+1}" ${x.days.includes(String(i+1))?'checked':''}>${d.slice(0,2)}</label>`).join('');
+  const wk=x=>num([...x.days].length*x.hours)+' h';
+  page.innerHTML=`<div><h1>Production planning</h1><p class="sub">Everyone and every machine by name, with their usual hours. The calendar books them by name; week plans add them up.</p></div>${tabs('setup')}
+  <section class="card scroll"><div class="card-h"><h2>People</h2><span class="small">Names match the operators in Katana</span></div>
+    <table><thead><tr><th>Name</th><th class="n">Hours a day</th><th>Working days</th><th>Plan their time</th><th class="n">Hours a week</th></tr></thead><tbody id="ppl">
+    ${people.map((x,i)=>`<tr data-i="${i}"><td><input class="txt" data-f="name" value="${esc(x.name)}"></td><td class="n"><input class="num" data-f="hours" value="${x.hours}" inputmode="decimal"></td>
+      <td class="days">${dayBoxes(x,'day')}</td><td><label class="days"><input type="checkbox" data-f="auto" ${x.auto?'checked':''}> Book on calendar</label></td><td class="n" data-wk>${wk(x)}</td></tr>`).join('')}
+    <tr><td colspan="5"><button class="link" id="addP">+ Add person</button></td></tr></tbody></table></section>
+  <section class="card scroll"><div class="card-h"><h2>Machines</h2><span class="small">Each one by the name you use in the kitchen</span></div>
+    <table><thead><tr><th>Name</th><th>Type</th><th class="n">Hours a day</th><th>Working days</th><th class="n">Hours a week</th></tr></thead><tbody id="mch">
+    ${machines.map((x,i)=>`<tr data-i="${i}"><td><input class="txt" data-f="name" value="${esc(x.name)}"></td>
+      <td><select class="sel" data-f="type">${resources.filter(r=>r.kind==='machine').map(r=>`<option value="${r.id}" ${r.id===x.type?'selected':''}>${esc(r.name)}</option>`).join('')}</select></td>
+      <td class="n"><input class="num" data-f="hours" value="${x.hours}" inputmode="decimal"></td><td class="days">${dayBoxes(x,'day')}</td><td class="n" data-wk>${wk(x)}</td></tr>`).join('')}
+    <tr><td colspan="5"><button class="link" id="addM">+ Add machine</button></td></tr></tbody></table></section>
+  <p class="note">Recipe times ask for a type of machine (“any iCombi”), so a load can go in whichever one is free. Untick “Book on calendar” for someone who runs the kitchen rather than cooking, like Micky. Days off and shorter days show as grey on the calendar.</p>`;
+  const bind=(id,list)=>{const tb=document.getElementById(id);
+    tb.onchange=e=>{const tr=e.target.closest('tr[data-i]');if(!tr)return;const x=list[tr.dataset.i],f=e.target.dataset.f;
+      if(f==='name')x.name=e.target.value.trim()||x.name;else if(f==='hours')x.hours=Math.min(9,Math.max(0,+e.target.value||0));else if(f==='type')x.type=+e.target.value;else if(f==='auto')x.auto=e.target.checked;
+      if(e.target.dataset.day)x.days=[...tr.querySelectorAll('[data-day]')].filter(c=>c.checked).map(c=>c.dataset.day).join('');
+      tr.querySelector('[data-wk]').textContent=wk(x)}};
+  bind('ppl',people);bind('mch',machines);
+  document.getElementById('addP').onclick=()=>{people.push(P_('New person',9,'12345'));viewSetup()};
+  document.getElementById('addM').onclick=()=>{machines.push(M_('New machine',3,9,'12345'));viewSetup()};
+}
+
+// ---- Production calendar: next week's Katana MOs, split into machine batches, laid out per person and machine
+let RESERVED=[];
+const DAYLEN=540,START=7,CAL_DAYS=['Mon 7','Tue 8','Wed 9','Thu 10','Fri 11'];
+const clock=t=>{const d=Math.floor(t/DAYLEN),m=Math.round(t%DAYLEN)+START*60;return `${CAL_DAYS[Math.min(d,4)]?.split(' ')[0]??'Next week'} ${Math.floor(m/60)}:${String(m%60).padStart(2,'0')}`};
+const short=mo=>mo.replace('MO-','').replace('SO-','');
+// Blocks moved by hand: key → {row, start}. The plan keeps each one there unless an earlier step isn't finished yet.
+const moves={};
+let STAFF,AUTO_STAFF,EQUIP;
+function schedule(){
+  RESERVED=[...new Set(dishes.flatMap(d=>d.subs.flatMap(s=>s.tasks.map(t=>t.who)).filter(Boolean)))];
+  STAFF=people.map(p=>p.name);AUTO_STAFF=people.filter(p=>p.auto).map(p=>p.name);
+  EQUIP={};for(const t of [VA,OV,CH])EQUIP[t]=machines.filter(m=>m.type===t).map(m=>m.name);
+  // Each person and machine keeps a list of booked times; a job goes in the earliest gap that fits it.
+  const busyOf={};[...STAFF,...machines.map(m=>m.name)].forEach(r=>busyOf[r]=[]);
+  const blocks=[],result=[],byKey={};
+  const slot=(r,ready,dur)=>{let t=ready;for(const [a,b] of busyOf[r]){if(t+dur<=a+1e-6)break;if(b>t)t=b}return t};
+  const book=(r,start,dur,info)=>{busyOf[r].push([start,start+dur]);busyOf[r].sort((x,y)=>x[0]-y[0]);const b={row:r,start,end:start+dur,...info};blocks.push(b);if(b.key)byKey[b.key]=b;return b};
+  for(const x of [...people,...machines])for(let d=0;d<5;d++){
+    const from=x.days.includes(String(d+1))?Math.min(DAYLEN,x.hours*60):0;
+    if(from<DAYLEN)book(x.name,d*DAYLEN+from,DAYLEN-from,{off:true,kind:'off',label:from?'Finishes early':'Day off'});}
+  const load=r=>busyOf[r].reduce((x,[a,b])=>x+b-a,0)+(RESERVED.includes(r)?600:0);
+  const best=(pool,ready,dur)=>pool.reduce((a,r)=>{const t=slot(r,ready,dur);return t<a.t-1e-6||(Math.abs(t-a.t)<1e-6&&load(r)<load(a.r))?{r,t}:a},{r:null,t:Infinity});
+  // place one job after all its earlier steps (prev) have finished
+  const place=(pool,dur,info,prev)=>{
+    const ready=Math.max(0,...prev.map(p=>p.end));const mv=moves[info.key];let r,t;
+    if(mv&&pool.includes(mv.row)){r=mv.row;t=slot(r,Math.max(ready,mv.start),dur);info.moved=true;info.snapped=t>mv.start+1;}
+    else({r,t}=best(pool,ready,dur));
+    return book(r,t,dur,{...info,prev:prev.map(p=>p.key)});};
+  for(const d of [...dishes].sort((a,b)=>a.due-b.due)){
+    const q=d.usual,outs={};
+    for(const s of d.subs.filter(s=>!s.final)){
+      let last=[];
+      for(const x of s.tasks){const pool=x.who&&busyOf[x.who]?[x.who]:AUTO_STAFF;
+        last=[place(pool,x.setup+x.min*q/x.per,{key:`${d.id}|${s.name}|${x.name}`,d,s,label:x.name,kind:'prep',qty:q},last)];}
+      let prev=last.map(b=>({b,cum:q}));
+      s.steps.forEach(st=>{
+        const n=cyclesFor(q,st.cap),out=[],pool=st.unit&&busyOf[st.unit]?[st.unit]:EQUIP[st.res],lab=st.res===CH?'Chill':'Cook';
+        for(let c=0;c<n;c++){const need=Math.min((c+1)*st.cap,q),dep=prev.length?[prev.find(o=>o.cum>=need-1e-6).b]:[],qty=Math.min(st.cap,q-c*st.cap);
+          out.push({b:place(pool,st.min,{key:`${d.id}|${s.name}|${lab}|${c}`,d,s,label:lab,kind:'cook',qty,batch:`${c+1}/${n}`,fill:qty/st.cap,mach:resName(st.res)},dep),cum:need});}
+        prev=out;});
+      outs[s.name]=prev;
+    }
+    const subs=d.subs.filter(s=>!s.final),main=outs[subs[0].name];
+    const others=subs.slice(1).map(s=>outs[s.name].at(-1)?.b).filter(Boolean);
+    const fin=d.subs.find(s=>s.final);let finish=0,prevCum=0;
+    main.forEach((o,i)=>{const bq=o.cum-prevCum;prevCum=o.cum;let dep=[o.b,...others];
+      for(const x of fin.tasks){const pool=x.who&&busyOf[x.who]?[x.who]:AUTO_STAFF;
+        const b=place(pool,x.setup*(i===0)+x.min*bq/x.per,{key:`${d.id}|final|${x.name}|${i}`,d,s:fin,label:x.name,kind:'final',qty:bq,batch:`${i+1}/${main.length}`},dep);dep=[b];finish=Math.max(finish,b.end);}});
+    result.push({d,finish,late:finish>d.due*DAYLEN+1e-6});
+  }
+  return {blocks,result,byKey};
+}
+let calZoom=4,calSel=null,calDish=null,calLines=true,calToast='';
+const ZOOMS=[1,2,4];
+function viewCalendar(){
+  const oldSc=page.querySelector('.calscroll'),frac=oldSc?(oldSc.scrollLeft+oldSc.clientWidth/2)/oldSc.scrollWidth:0;
+  const {blocks,result,byKey}=schedule();
+  const dayW=260*calZoom,W=dayW*5,X=t=>t/DAYLEN*dayW;
+  const rows=[{h:'Staff, 7am to 4pm'},...STAFF.map(s=>({r:s,kind:'staff'})),{h:'Equipment'},...machines.filter(m=>EQUIP[m.type]).sort((a,b)=>[VA,OV,CH].indexOf(a.type)-[VA,OV,CH].indexOf(b.type)).map(m=>({r:m.name,kind:'m'+m.type}))];
+  const busy=r=>blocks.filter(b=>b.row===r&&!b.off).reduce((t,b)=>t+b.end-b.start,0);
+  const late=result.filter(r=>r.late);
+  const seg=b=>{const out=[];let s=b.start;while(s<b.end-1e-6){const e=Math.min(b.end,(Math.floor(s/DAYLEN+1e-9)+1)*DAYLEN);out.push([s,e]);s=e}return out};
+  const sel=calSel&&byKey[calSel];
+  const focus=sel?sel.d.id:calDish; // dish whose order lines are drawn
+  const nMoved=Object.keys(moves).length;
+  page.innerHTML=`
+  <div><h1>Production planning</h1><p class="sub">Next week's make orders from Katana, split into oven and chiller batches, on one calendar.</p></div>${tabs('calendar')}
+  <div class="tiles">
+    <div class="card tile"><div class="k">Week of 7 Dec</div><div class="v">${dishes.length} orders</div><div class="d">${dishes.reduce((t,d)=>t+d.subs.length-1,0)} sub-recipe MOs from Katana</div></div>
+    <div class="card tile"><div class="k">Deliveries</div><div class="v"><span class="pill ${late.length?'red':'green'}" style="font-size:18px">${late.length?late.length+' late':'All on time'}</span></div><div class="d">${late.length?late.map(r=>esc(r.d.name)).join(', '):'Everything is ready the day before delivery'}</div></div>
+    <div class="card tile"><div class="k">Busiest person</div><div class="v">${(()=>{const b=AUTO_STAFF.map(s=>[s,busy(s)]).sort((a,c)=>c[1]-a[1])[0];return esc(b[0])+' <span style="font-size:15px;color:var(--muted);font-weight:500">'+hm(b[1])+'</span>'})()}</div><div class="d">of ${hm(DAYLEN*5)} on shift</div></div>
+  </div>
+  <div class="calbar">
+    <span class="seg">${ZOOMS.map(z=>`<button class="${calZoom===z?'on':''}" data-zoom="${z}">${z===1?'Small':z===2?'Medium':'Large'}</button>`).join('')}</span>
+    <button class="btn ghost sm ${calLines?'pressed':''}" id="lines">${calLines?'Order lines on':'Order lines off'}</button>
+    ${nMoved?`<button class="btn ghost sm" id="resetMoves">Undo ${nMoved} hand move${nMoved>1?'s':''}</button>`:''}
+    ${dishes.map(d=>`<button class="chip ${calDish===d.id?'on':''}" data-dish="${d.id}" style="--c:${d.colour}"><i></i>${esc(d.name)}</button>`).join('')}
+  </div>
+  ${calToast?`<p class="msg" id="toast">${esc(calToast)}</p>`:''}
+  <div class="calwrap">
+    <aside class="card orders">
+      <div class="card-h"><h2>Orders from Katana</h2></div>
+      ${result.map(({d,finish,late})=>`<div class="ord" style="--c:${d.colour}">
+        <div class="ord-h"><b>${esc(d.name)}</b><span class="small">${esc(d.so)} · ${num(d.usual,0)} meals · due ${CAL_DAYS[d.due]}, 8:00</span>
+        <span class="pill ${late?'red':'green'}">${late?'Late: ready '+clock(finish):'Ready '+clock(finish)}</span></div>
+        <ol class="seq">${d.subs.map(s=>{const cyc=s.steps.map(st=>{const n=cyclesFor(d.usual,st.cap),last=(d.usual-(n-1)*st.cap)/st.cap;return `${esc(st.unit||resName(st.res))} ${n}×${last<0.6?` <span class="warn">last ${pct(last)} full</span>`:''}`}).join(' → ');
+          const who=s.tasks.map(t=>t.name+(t.who?' ('+t.who+')':'')).join(' → ');
+          return `<li class="mo ${s.final?'fin':''}"><span class="no">${esc(short(s.mo))}</span><div><div>${esc(s.name)}</div><div class="small">${s.amt?esc(s.amt)+' · ':''}${esc(who)}${cyc?' → '+cyc:''}</div></div></li>`}).join('')}</ol>
+      </div>`).join('')}
+      <p class="note" style="padding:12px 16px">Order of work for each dish: every sub-recipe is prepped, then cooked, then chilled; plating starts when the main part is chilled and the other parts are done; packing comes last. Batch sizes and who does what are set in <a href="#recipes">Recipe times</a>.</p>
+    </aside>
+    <section class="card cal">
+      ${sel?`<div class="calinfo" style="--c:${sel.d.colour}"><b>${esc(sel.d.name)}</b> · ${esc(sel.s.name)} (${esc(sel.s.mo)}) · ${esc(sel.label)}${sel.batch?' batch '+sel.batch:''} · ${num(sel.qty,0)} portions${sel.fill!=null&&sel.fill<0.999?` <span class="warn">${pct(sel.fill)} full</span>`:''} · ${esc(sel.row)} · ${clock(sel.start)} to ${clock(sel.end)}${sel.moved?' · moved by hand':''} <button class="link" id="closeSel">Close</button></div>`:'<div class="calinfo muted">Tap a block to see its order of work as arrows. Tap a dish above to see all of its arrows. Drag a block to move it to another time or person.</div>'}
+      <div class="calscroll"><div class="calgrid" style="width:${W+150}px">
+        <div class="calhead"><div class="lab0">Week of 7 Dec</div>${CAL_DAYS.map((n,i)=>{const due=dishes.filter(d=>d.due===i);return `<div class="dayh ${due.length?'due':''}" style="width:${dayW}px"><b>${n}${due.length?' · deliveries 8:00':''}</b><div class="ticks">${(calZoom>1?[7,8,9,10,11,12,13,14,15]:[7,9,11,13,15]).map(h=>`<span style="left:${(h-START)/9*100}%">${h>12?h-12:h}</span>`).join('')}</div></div>`}).join('')}</div>
+        ${rows.map(r=>r.h?`<div class="calsec">${r.h}</div>`:`<div class="calrow" data-row="${esc(r.r)}" data-kind="${r.kind}"><div class="lab0"><b>${esc(r.r)}</b><span class="small">${people.some(p=>p.name===r.r&&!p.auto)&&!busy(r.r)?'not auto-booked':busy(r.r)?hm(busy(r.r))+' this week':'free all week'}</span></div>
+          <div class="lane" style="width:${W}px;--dw:${dayW}px">${blocks.map(b=>b.row!==r.r?'':b.off?seg(b).map(([s,e])=>`<div class="offblk" style="left:${X(s)}px;width:${X(e-s)}px">${X(e-s)>70?esc(b.label):''}</div>`).join(''):seg(b).map(([s,e],si)=>{const w=Math.max(6,X(e-s)-2);
+            const t1=b.label+(b.batch?' '+b.batch:''),t2=b.kind==='final'?b.d.name:b.s.name+(b.s.name.includes(b.d.name.split(' ')[0])?'':' · '+b.d.name);
+            return `<div class="blk ${b.kind} ${calSel===b.key?'sel':''} ${focus&&focus!==b.d.id?'dim':''} ${b.moved?'moved':''}" data-k="${esc(b.key)}" data-seg="${si}" style="left:${X(s)+1}px;width:${w}px;--c:${b.d.colour}" title="${esc(b.d.name+' · '+b.s.name+' · '+t1+' · '+clock(b.start)+'–'+clock(b.end))}">
+              ${w>120||(w>26&&w<=46)?`<span class="no">${esc(short(b.s.mo))}</span>`:''}${w>46?`<span class="tx"><b>${esc(t1)}</b><span>${esc(t2)}</span></span>`:''}</div>`}).join('')).join('')}</div></div>`).join('')}
+        <svg class="links" id="links" width="${W+150}" height="10"></svg>
+      </div></div>
+    </section>
+  </div>
+  <p class="note">Rules used: work 7:00–16:00, Monday to Friday. Nothing can start before the step before it has finished, so dragging a block earlier than that snaps it to the first time it can start, and everything after it moves along. Everything must be ready by 16:00 the day before delivery.</p>`;
+  const sc=page.querySelector('.calscroll');if(sc&&oldSc)sc.scrollLeft=frac*sc.scrollWidth-sc.clientWidth/2;
+  // order lines: from each step to the next one of the same dish
+  const grid=page.querySelector('.calgrid'),svg=document.getElementById('links');
+  const drawLines=()=>{svg.setAttribute('height',grid.scrollHeight);if(!calLines){svg.innerHTML='';return}
+    const g=grid.getBoundingClientRect(),pos=(k,end)=>{const els=[...grid.querySelectorAll(`.blk[data-k="${CSS.escape(k)}"]`)];if(!els.length)return null;const r=(end?els.at(-1):els[0]).getBoundingClientRect();return {x:(end?r.right:r.left)-g.left,y:r.top+r.height/2-g.top}};
+    const chain=new Set();if(sel){const up=k=>{if(chain.has(k))return;chain.add(k);(byKey[k]?.prev||[]).forEach(up)};up(sel.key);
+      const kids={};blocks.forEach(x=>(x.prev||[]).forEach(pk=>(kids[pk]=kids[pk]||[]).push(x.key)));const down=k=>{(kids[k]||[]).forEach(c=>{if(!chain.has(c)){chain.add(c);down(c)}})};down(sel.key)}
+    let out='';for(const b of blocks){if(b.off||!b.prev||!b.prev.length)continue;if(sel?!chain.has(b.key):!calDish||b.d.id!==calDish)continue;
+      for(const pk of b.prev){if(sel&&!chain.has(pk))continue;const a=pos(pk,true),z=pos(b.key,false);if(!a||!z)continue;const mx=Math.max(24,Math.abs(z.x-a.x)/2);
+        out+=`<path d="M${a.x} ${a.y} C${a.x+mx} ${a.y},${z.x-mx} ${z.y},${z.x} ${z.y}" stroke="${b.d.colour}" marker-end="url(#ah)"/>`}}
+    svg.innerHTML=`<defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="context-stroke"/></marker></defs>${out}`};
+  drawLines();
+  // drag and drop
+  let drag=null;
+  grid.onpointerdown=e=>{const el=e.target.closest('.blk');if(!el||e.button>0)return;
+    const b=byKey[el.dataset.k];drag={b,el,x0:e.clientX,y0:e.clientY,moved:false,segs:[...grid.querySelectorAll(`.blk[data-k="${CSS.escape(b.key)}"]`)]};el.setPointerCapture(e.pointerId)};
+  grid.onpointermove=e=>{if(!drag)return;const dx=e.clientX-drag.x0,dy=e.clientY-drag.y0;
+    if(!drag.moved&&Math.hypot(dx,dy)<5)return;drag.moved=true;drag.segs.forEach(s=>{s.classList.add('dragging');s.style.transform=`translate(${dx}px,${dy}px)`})};
+  grid.onpointerup=e=>{if(!drag)return;const {b,moved,segs}=drag;drag=null;
+    if(!moved){calSel=calSel===b.key?null:b.key;calToast='';viewCalendar();return}
+    segs.forEach(s=>s.style.visibility='hidden');const under=document.elementFromPoint(e.clientX,e.clientY);segs.forEach(s=>s.style.visibility='');
+    const row=under&&under.closest('.calrow');if(!row){viewCalendar();return}
+    const lane=row.querySelector('.lane').getBoundingClientRect(),left=segs[0].getBoundingClientRect().left-lane.left; // block's new left edge
+    let t=Math.round(Math.max(0,left/dayW*DAYLEN)/5)*5;
+    const need=b.kind==='cook'?'m'+machines.find(m=>m.name===b.row)?.type:'staff';
+    if(row.dataset.kind!==need){calToast=b.kind==='cook'?`${b.label} for ${b.s.name} can only go on ${b.mach==='iCombi'||b.mach==='iVario'?'an':'a'} ${b.mach} row.`:'People tasks can only go on a person’s row.';viewCalendar();return}
+    moves[b.key]={row:row.dataset.row,start:t};calSel=b.key;
+    const after=schedule().byKey[b.key];
+    calToast=after.snapped?`${b.label}${b.batch?' '+b.batch:''} can't start before the step before it is done, so it starts at ${clock(after.start)}.`:'';
+    viewCalendar()};
+  page.onclick=e=>{const c=e.target.closest('[data-dish]'),z=e.target.closest('[data-zoom]');
+    if(c){calDish=calDish===+c.dataset.dish?null:+c.dataset.dish;calSel=null;viewCalendar()}
+    else if(z){calZoom=+z.dataset.zoom;viewCalendar()}
+    else if(e.target.id==='lines'){calLines=!calLines;viewCalendar()}
+    else if(e.target.id==='resetMoves'){for(const k in moves)delete moves[k];calToast='';viewCalendar()}
+    else if(e.target.id==='closeSel'){calSel=null;viewCalendar()}};
+}
+
+function route(){
+  const h=location.hash.slice(1)||'calendar';page.oninput=null;page.onclick=null;page.onchange=null;
+  let m;
+  if((m=h.match(/^week-(\d+)$/))&&weeks.find(x=>x.id==m[1]))viewWeek(weeks.find(x=>x.id==m[1]));
+  else if((m=h.match(/^recipe-(\d+)$/))&&dishes.find(x=>x.id==m[1]))viewRecipe(dishes.find(x=>x.id==m[1]));
+  else if(h==='calendar')viewCalendar();else if(h==='recipes')viewRecipes();else if(h==='setup')viewSetup();else viewWeeks();
+  window.scrollTo(0,0);
+}
+addEventListener('hashchange',route);route();
+}
+</script>
+
