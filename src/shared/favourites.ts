@@ -48,7 +48,12 @@ export const favouriteRoutes = (jumpSources: JumpSource[]) => {
 
   r.get('/jump', async (c) => {
     const q = (c.req.query('q') ?? '').trim().toLowerCase().slice(0, 60);
-    const pages = JUMP_PAGES.filter((p) => !q || p.label.toLowerCase().includes(q)).map((p) => ({ ...p, hint: 'Page' }));
+    const admin = c.get('user')!.role === 'admin';
+    const pages = JUMP_PAGES.filter((p) => (admin || !p.adminOnly) && (!q || p.label.toLowerCase().includes(q))).map((p) => ({
+      label: p.label,
+      href: p.href,
+      hint: 'Page',
+    }));
     const records = q ? (await Promise.all(jumpSources.map((s) => s(c.env.DB, q)))).flat() : [];
     return c.json([...pages, ...records].slice(0, 12));
   });

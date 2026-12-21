@@ -50,7 +50,7 @@ stock counts (full and spot; differences need approval).
 Full detail: Claude Docs "KoMeals MRP — Plan v1 (Fresh Start)".
 
 Katana split while testing: items, variants, recipes, stock levels and suppliers
-come from Katana (read-only here, matched by `katana_id`); hechsher / brands,
+come from Katana (read-only here, matched by their Katana IDs); hechsher / brands,
 allergens, reorder points, locks, audit log and favourites live in this app.
 
 ## Build order

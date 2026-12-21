@@ -39,6 +39,7 @@ kbd{margin-left:auto;font:inherit;font-size:11px;border:1px solid var(--field);b
 .app.slim .nav,.app.slim .jump{width:40px;height:40px;padding:0;justify-content:center}
 .app.slim .side-foot{padding:14px 0 0}
 .app.slim .collapse svg{transform:rotate(180deg)}
+.star{border:0;background:none;padding:0;cursor:pointer;color:#c4cad6;display:inline-flex}.star:hover{color:#e08a00}.star.on{color:#e08a00}.star.on svg{fill:currentColor}
 dialog.jumper{border:0;border-radius:12px;padding:0;width:min(560px,92vw);box-shadow:0 20px 60px rgba(20,30,60,.25);margin-top:12vh}
 dialog.jumper::backdrop{background:rgba(20,30,60,.35)}
 .jumper input{width:100%;height:52px;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:0 18px;font-size:16px}
@@ -138,9 +139,10 @@ const MAIN: NavItem[] = [
     href: '/inventory/items',
     label: 'Inventory',
     icon: 'inventory',
+    soon: true,
     children: [
-      { href: '/inventory/items', label: 'Items' },
-      { href: '/inventory/stock', label: 'Stock' },
+      { href: '/inventory/items', label: 'Items', soon: true },
+      { href: '/inventory/stock', label: 'Stock', soon: true },
       { href: '/inventory/counts', label: 'Counts', soon: true },
     ],
   },
@@ -162,9 +164,9 @@ const SETTINGS: NavItem[] = [
 ];
 
 /** Pages Ctrl K can jump to, besides records. */
-export const JUMP_PAGES = [...MAIN, ...MAIN.flatMap((i) => i.children ?? [])]
+export const JUMP_PAGES = [...MAIN, ...MAIN.flatMap((i) => i.children ?? []), ...TEAM, ...SETTINGS]
   .filter((i) => !i.soon && !i.children)
-  .map((i) => ({ label: i.label, href: i.href }));
+  .map((i) => ({ label: i.label, href: i.href, adminOnly: !!i.adminOnly }));
 
 function Link(props: { item: NavItem; path: string; sub?: boolean; nav?: NavData }) {
   const i = props.item;
@@ -237,6 +239,7 @@ inp.addEventListener('keydown',function(e){var as=ul.querySelectorAll('a');if(!a
 
 export function Shell(props: { title: string; path: string; user: User; env: string; nav?: NavData; children: Child }) {
   const favs = props.nav?.favourites ?? [];
+  const isFav = favs.some((f) => f.href === props.path);
   return (
     <Doc title={props.title}>
       <div class="app">
@@ -278,6 +281,20 @@ export function Shell(props: { title: string; path: string; user: User; env: str
         </nav>
         <main>
           <div class="top">
+            <form method="post" action="/favourites">
+              <input type="hidden" name="href" value={props.path} />
+              <input type="hidden" name="label" value={props.title} />
+              <input type="hidden" name="back" value={props.path} />
+              <button
+                class={`star${isFav ? ' on' : ''}`}
+                type="submit"
+                aria-label={isFav ? `Remove ${props.title} from favourites` : `Add ${props.title} to favourites`}
+                aria-pressed={isFav ? 'true' : 'false'}
+                title={isFav ? 'Remove from favourites' : 'Add to favourites'}
+              >
+                <Svg name="star" size={18} />
+              </button>
+            </form>
             <div class="grow" />
             {props.env !== 'live' && <span class="env">Test database</span>}
             <form method="post" action="/logout">
