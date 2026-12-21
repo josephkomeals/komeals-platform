@@ -9,7 +9,7 @@ Fresh start, Nov 2026.
 | --- | --- |
 | `CLAUDE.md` | Agreed decisions, data model and build order – read first |
 | `src/index.tsx` | The Worker: wires the shared pieces and modules together |
-| `src/shared/` | Login (name + PIN), users, audit log, Zoho-style layout |
+| `src/shared/` | Login (name + PIN), users, audit log, Command sidebar, Ctrl K jump, favourites |
 | `migrations/` | D1 schema changes, applied in order. Only ever add; never drop live data |
 | `docs/team-pages-spec.md` | Spec for the Team pages module |
 | `design/team-pages/` | Mockups of the Team pages (example data) |

@@ -29,7 +29,7 @@ settingsRoutes.get('/users', async (c) => {
   const msg = c.req.query('msg');
   const err = c.req.query('err');
   return c.html(
-    <Shell title="Users" path="/settings/users" user={c.get('user')!} env={c.env.APP_ENV}>
+    <Shell title="Users" path="/settings/users" user={c.get('user')!} env={c.env.APP_ENV} nav={c.get('nav')}>
       <div>
         <h1>Users</h1>
         <p class="sub">
@@ -285,7 +285,7 @@ settingsRoutes.get('/audit', async (c) => {
     ).all<{ at: string; entity: string; entity_id: string | null; action: string; details: string | null; who: string | null; target: string | null }>()
   ).results;
   return c.html(
-    <Shell title="Audit log" path="/settings/audit" user={c.get('user')!} env={c.env.APP_ENV}>
+    <Shell title="Audit log" path="/settings/audit" user={c.get('user')!} env={c.env.APP_ENV} nav={c.get('nav')}>
       <div>
         <h1>Audit log</h1>
         <p class="sub">Every change, newest first. Entries can’t be edited or deleted.</p>

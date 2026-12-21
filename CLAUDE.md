@@ -8,8 +8,11 @@ Prisma, PostgreSQL, Tailwind). Parts may be reused, but this repo is the new hom
 
 - The MRP has its own database from day one. Synced with Katana while testing,
   then Katana is switched off once trusted.
-- Look and feel: Zoho Inventory style. Neutral blue, status colours
-  (green = done, orange = draft / due, red = problem). Not KoMeals brand colours.
+- Look and feel: "Command" design (chosen 21 Dec 2026, replaces the plain Zoho look):
+  light collapsible sidebar with Ctrl K jump and favourites, view tabs, peek panel,
+  Stock leads with what needs action. Neutral blue, status colours (green = done,
+  orange = draft / due, red = problem). Not KoMeals brand colours.
+  Mockups: https://claude.ai/artifact/HwyRnqVoLUnNZ3tCeCF48e
 - Sidebar: Home, Inventory, Production, Sales, Purchases, Reports, plus a
   **Team** section (My day, Team overview, Responsibilities, Daily checks).
 - Record discipline like Zoho: every record has an audit log; records are
@@ -45,6 +48,10 @@ only), purchasing (multiple suppliers per ingredient, preferred supplier,
 price history, goods-in against PO, invoices matched and pushed to Xero),
 stock counts (full and spot; differences need approval).
 Full detail: Claude Docs "KoMeals MRP — Plan v1 (Fresh Start)".
+
+Katana split while testing: items, variants, recipes, stock levels and suppliers
+come from Katana (read-only here, matched by their Katana IDs); hechsher / brands,
+allergens, reorder points, locks, audit log and favourites live in this app.
 
 ## Build order
 
