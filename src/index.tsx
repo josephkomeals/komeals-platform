@@ -7,6 +7,8 @@ import { Shell } from './shared/layout';
 import { googleRoutes } from './shared/google';
 import { loginRoutes } from './shared/login';
 import { settingsRoutes } from './shared/settings';
+import { favouriteRoutes, loadNav } from './shared/favourites';
+import { inventoryRoutes, jumpItems, stockBadge } from './modules/inventory';
 import type { AppEnv } from './shared/types';
 
 const app = new Hono<AppEnv>();
@@ -27,10 +29,12 @@ app.route('/', loginRoutes);
 app.route('/', googleRoutes);
 
 app.use('*', requireLogin);
+app.use('*', loadNav([stockBadge]));
+app.route('/', favouriteRoutes([jumpItems]));
 
 app.get('/', (c) =>
   c.html(
-    <Shell title="Home" path="/" user={c.get('user')!} env={c.env.APP_ENV}>
+    <Shell title="Home" path="/" user={c.get('user')!} env={c.env.APP_ENV} nav={c.get('nav')}>
       <div>
         <h1>Welcome, {c.get('user')!.name.split(' ')[0]}</h1>
         <p class="sub">KoMeals Platform. Modules are switched on here as they are built.</p>
@@ -60,5 +64,6 @@ app.get('/', (c) =>
 );
 
 app.route('/settings', settingsRoutes);
+app.route('/inventory', inventoryRoutes);
 
 export default app;

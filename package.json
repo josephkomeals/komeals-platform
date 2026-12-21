@@ -9,7 +9,8 @@
     "db:migrate:live": "wrangler d1 migrations apply DB --remote --env live",
     "typecheck": "tsc --noEmit",
     "deploy:test": "wrangler deploy",
-    "deploy:live": "wrangler deploy --env live"
+    "deploy:live": "wrangler deploy --env live",
+    "db:example:local": "wrangler d1 execute DB --local --file scripts/example-items.sql"
   },
   "dependencies": {
     "hono": "4.13.17"

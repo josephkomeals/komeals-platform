@@ -9,7 +9,9 @@ Fresh start, Nov 2026.
 | --- | --- |
 | `CLAUDE.md` | Agreed decisions, data model and build order – read first |
 | `src/index.tsx` | The Worker: wires the shared pieces and modules together |
-| `src/shared/` | Login (name + PIN), users, audit log, Zoho-style layout |
+| `src/shared/` | Login (name + PIN), users, audit log, Command sidebar, Ctrl K jump, favourites |
+| `src/modules/inventory/` | Items (views, filters, peek panel, new item) and Stock (needs action first) |
+| `scripts/example-items.sql` | Example items and stock for a local or test database (`npm run db:example:local`). Never live |
 | `migrations/` | D1 schema changes, applied in order. Only ever add; never drop live data |
 | `docs/team-pages-spec.md` | Spec for the Team pages module |
 | `design/team-pages/` | Mockups of the Team pages (example data) |
@@ -33,6 +35,7 @@ Then the Team pages and the MRP build order in `CLAUDE.md`.
 ```sh
 npm install
 npm run db:migrate:local   # creates a local test database
+npm run db:example:local   # optional: example items and stock
 npm run dev                # http://localhost:8787
 ```
 

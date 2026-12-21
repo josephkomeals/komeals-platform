@@ -1,4 +1,5 @@
 import type { Context } from 'hono';
+import type { NavData } from './layout';
 
 export type Role = 'admin' | 'manager' | 'operator';
 
@@ -13,7 +14,7 @@ export type AppEnv = {
     GOOGLE_CLIENT_ID?: string;
     GOOGLE_CLIENT_SECRET?: string;
   };
-  Variables: { user?: User };
+  Variables: { user?: User; nav?: NavData };
 };
 
 export type AppContext = Context<AppEnv>;
