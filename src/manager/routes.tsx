@@ -11,8 +11,9 @@ import type { AppEnv, User } from '../shared/types';
 import { Shell } from '../shared/layout';
 import { audit } from '../shared/auth';
 import { Flash, fmtWhen, withMsg } from '../modules/production/common';
-import { addDays, allPages, cachedKatanaMeta, londonDay } from '../modules/production/katana';
-import { operatorsCached } from '../operator/steps';
+import { addDays, allPages, cachedKatanaMeta, dropKatanaCache, londonDay } from '../modules/production/katana';
+import { closeMakeOrder, operatorsCached } from '../operator/steps';
+import { todayBatchCode } from '../operator/batches';
 import { DiffList, recipeDiffs, recipeRoutes } from './recipes';
 import { driveConnection, driveRoutes, fetchPhoto, folderLink, photoName, renamePhoto, uploadPhoto } from './drive';
 
@@ -371,6 +372,23 @@ const doneMos = (db: D1Database, key: string) =>
     return all.map((m) => ({ id: m.id, order_no: m.order_no, variant_id: m.variant_id, done_date: m.done_date, is_linked_to_sales_order: !!m.is_linked_to_sales_order, actual_quantity: m.actual_quantity }));
   });
 
+/** Final dishes the kitchen has sent to QC (Kitchen app's op_pending_close), not closed yet. Our database only. */
+type Pending = { katana_mo_id: number; order_no: string | null; operator_name: string | null; created_at: string; form_json: string };
+async function pendingQc(db: D1Database): Promise<Pending[]> {
+  try {
+    return (await db.prepare('SELECT katana_mo_id, order_no, operator_name, created_at, form_json FROM op_pending_close WHERE closed_at IS NULL ORDER BY created_at').all<Pending>()).results;
+  } catch {
+    return []; // Kitchen app's update 0024 not applied yet
+  }
+}
+
+/** Open orders from the shared job list copy (no Katana read when it's fresh). */
+async function openMoInfo(env: AppEnv['Bindings']) {
+  if (!env.KATANA_API_KEY) return new Map<number, MO>();
+  const got = await loadJobs(env.DB, env.KATANA_API_KEY).catch(() => null);
+  return new Map((got?.value.mos ?? []).map((m) => [m.id, m]));
+}
+
 const qcPill = (q?: QC | null) =>
   !q ? <span class="pill orange">To check</span> : q.result === 'approved' ? <span class="pill green">Approved</span> : q.result === 'rejected' ? <span class="pill red">Rejected</span> : <span class="pill orange">Started</span>;
 
@@ -401,6 +419,9 @@ managerRoutes.get('/qc', async (c) => {
     );
   }
   const finals = mos.filter((m) => showAll || m.is_linked_to_sales_order);
+  const pending = await pendingQc(c.env.DB);
+  const openMos = pending.length ? await openMoInfo(c.env) : new Map<number, MO>();
+  const pendNames = await namesByVariant(c.env.DB, pending.map((p) => openMos.get(p.katana_mo_id)?.variant_id ?? 0).filter(Boolean));
   const qcs = new Map(
     (await c.env.DB.prepare('SELECT q.*, u.name AS checker FROM qc_checks q LEFT JOIN users u ON u.id = q.checked_by ORDER BY q.id DESC LIMIT 500').all<QC>()).results.map((q) => [q.katana_mo_id, q]),
   );
@@ -409,11 +430,11 @@ managerRoutes.get('/qc', async (c) => {
   const list = (filter === 'todo' ? todo : finals.filter((m) => !todo.includes(m))).sort((a, b) => (b.done_date ?? '').localeCompare(a.done_date ?? ''));
   const qs = (o: { f?: string; all?: boolean }) => `/manager/qc?${new URLSearchParams({ f: o.f ?? filter, ...((o.all ?? showAll) ? { all: '1' } : {}) }).toString()}`;
   return c.html(
-    <Page title="QC" user={user} env={c.env.APP_ENV} tab="qc" counts={{ ...cnt, qc: todo.length }} msg={c.req.query('msg')} err={c.req.query('err')}>
+    <Page title="QC" user={user} env={c.env.APP_ENV} tab="qc" counts={{ ...cnt, qc: todo.length + pending.length }} msg={c.req.query('msg')} err={c.req.query('err')}>
       <div class="mtop">
         <div class="seg small">
           <a class={filter === 'todo' ? 'on' : ''} href={qs({ f: 'todo' })}>
-            To check<span class="count">{todo.length}</span>
+            To check<span class="count">{todo.length + pending.length}</span>
           </a>
           <a class={filter === 'done' ? 'on' : ''} href={qs({ f: 'done' })}>
             Checked
@@ -427,9 +448,51 @@ managerRoutes.get('/qc', async (c) => {
         </span>
       </div>
       <DrivePanel user={user} conn={await driveConnection(c.env.DB)} />
+      {filter === 'todo' && pending.length > 0 && (
+        <div class="card" style="margin-bottom:16px">
+          <div class="card-h">
+            <h2 class="h3" style="flex:1">
+              Ready for QC <span class="count" style="background:var(--orange-soft);color:var(--orange)">{pending.length}</span>
+            </h2>
+            <span class="muted" style="font-size:12.5px">Sent by the kitchen. Approving closes the order in Katana.</span>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Sent</th>
+                <th>Order</th>
+                <th>Dish</th>
+                <th>Made by</th>
+                <th>QC</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {pending.map((p) => {
+                const m = openMos.get(p.katana_mo_id);
+                const q = qcs.get(p.katana_mo_id);
+                return (
+                  <tr>
+                    <td>{fmtWhen(p.created_at.includes('T') ? p.created_at : `${p.created_at.replace(' ', 'T')}Z`)}</td>
+                    <td>{p.order_no ?? m?.order_no ?? `MO ${p.katana_mo_id}`}</td>
+                    <td>{(m && pendNames.get(m.variant_id)) ?? '—'}</td>
+                    <td>{p.operator_name ?? '—'}</td>
+                    <td>{qcPill(q)}</td>
+                    <td style="text-align:right">
+                      <a class="btn small" href={`/manager/qc/${p.katana_mo_id}`}>
+                        Do QC
+                      </a>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
       <div class="card">
         {list.length === 0 ? (
-          <div class="card-b muted">{filter === 'todo' ? 'Every finished dish has been checked.' : 'Nothing checked yet this week.'}</div>
+          <div class="card-b muted">{filter === 'todo' ? 'No finished orders waiting for a check.' : 'Nothing checked yet this week.'}</div>
         ) : (
           <table>
             <thead>
@@ -551,7 +614,22 @@ managerRoutes.get('/qc/:mo{[0-9]+}', async (c) => {
   let orderNo = q?.order_no ?? null;
   let product = q?.product_name ?? null;
   let madeDefault = '';
-  if (c.env.KATANA_API_KEY) {
+  let batchDefault = '';
+  let expiryDefault = '';
+  const pend = (await pendingQc(c.env.DB)).find((p) => p.katana_mo_id === moId) ?? null;
+  if (pend) {
+    // Sent to QC by the kitchen: the order is still open, so its details are in the shared job list.
+    const m = (await openMoInfo(c.env)).get(moId);
+    orderNo = orderNo ?? pend.order_no ?? m?.order_no ?? null;
+    if (m) {
+      madeDefault = String(m.planned_quantity ?? '');
+      const it = await c.env.DB.prepare('SELECT name, shelf_life_days FROM items WHERE katana_variant_id = ?').bind(m.variant_id).first<{ name: string; shelf_life_days: number | null }>().catch(() => null);
+      product = product ?? it?.name ?? `Item ${m.variant_id}`;
+      if (it?.shelf_life_days != null) expiryDefault = addDays(londonDay(new Date()), it.shelf_life_days);
+    }
+    batchDefault = todayBatchCode();
+  }
+  if (!pend && c.env.KATANA_API_KEY) {
     const m = (await doneMos(c.env.DB, c.env.KATANA_API_KEY).catch(() => null))?.value.find((x) => x.id === moId);
     if (m?.actual_quantity != null) madeDefault = String(m.actual_quantity);
     if (m && (!orderNo || !product)) {
@@ -578,6 +656,11 @@ managerRoutes.get('/qc/:mo{[0-9]+}', async (c) => {
         </div>
         <form class="card-b" method="post" action={`/manager/qc/${moId}`} id="qcform" style="display:flex;flex-direction:column;gap:18px">
           <input type="hidden" name="order_no" value={orderNo ?? ''} />
+          {pend && !locked && (
+            <div class="msg ok" style="margin:0">
+              Sent to QC by {pend.operator_name ?? 'the kitchen'}. Approving closes this order in Katana: it adds the quantity made to stock in the batch below, with this use-by date, and uses the ingredients scaled to the quantity made.
+            </div>
+          )}
           <input type="hidden" name="product" value={product ?? ''} />
           <div class="qcgrid">
             {PHOTO_KINDS.map((p) => {
@@ -599,11 +682,11 @@ managerRoutes.get('/qc/:mo{[0-9]+}', async (c) => {
           <fieldset style="border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,220px));gap:12px" disabled={locked}>
             <label>
               <div class="muted" style="font-size:12.5px">Batch code</div>
-              <input name="batch" maxlength={40} value={q?.batch_code ?? ''} placeholder="e.g. 311226" style="width:100%" />
+              <input name="batch" maxlength={40} value={q?.batch_code ?? batchDefault} placeholder="e.g. 311226" style="width:100%" />
             </label>
             <label>
               <div class="muted" style="font-size:12.5px">Use by</div>
-              <input type="date" name="expiry" value={q?.expiry_date ?? ''} style="width:100%" />
+              <input type="date" name="expiry" value={q?.expiry_date ?? expiryDefault} style="width:100%" />
             </label>
             <label>
               <div class="muted" style="font-size:12.5px">Quantity made</div>
@@ -738,9 +821,26 @@ managerRoutes.post('/qc/:mo{[0-9]+}', async (c) => {
     const need = [...missing, ...(batch ? [] : ['the batch code']), ...(rating ? [] : ['a taste rating'])];
     if (action === 'approve' && need.length) return c.redirect(withMsg(back, `Saved, but not approved yet. Still needed: ${need.join(', ')}.${driveNote}`, false));
     const result = action === 'approve' ? 'approved' : 'rejected';
+    let closedMsg = '';
+    if (result === 'approved') {
+      const pend = (await pendingQc(db)).find((p) => p.katana_mo_id === moId);
+      if (pend) {
+        let saved: Record<string, unknown> = {};
+        try {
+          saved = JSON.parse(pend.form_json) as Record<string, unknown>;
+        } catch {
+          /* nothing saved */
+        }
+        const r = await closeMakeOrder(c.env, user, moId, { ...saved, made: made != null ? String(made) : '', batch: batch ?? '', expiry: expiry ?? '' });
+        await audit(db, user.id, 'qc_check', q.id, 'close_in_katana', { mo: moId, ok: r.ok, message: r.message });
+        if (!r.ok) return c.redirect(withMsg(back, `Saved, but not approved: ${r.message}`, false));
+        await dropKatanaCache(db, 'mgr_done_mos');
+        closedMsg = ` ${r.message}`;
+      }
+    }
     await db.prepare('UPDATE qc_checks SET result = ?, checked_by = ?, checked_at = ? WHERE id = ?').bind(result, user.id, new Date().toISOString(), q.id).run();
     await audit(db, user.id, 'qc_check', q.id, result, { mo: moId, taste_rating: rating });
-    return c.redirect(withMsg(back, result === 'approved' ? 'Approved and stamped.' : 'Marked as rejected. Please add a comment saying why.'));
+    return c.redirect(withMsg(back, result === 'approved' ? `Approved and stamped.${closedMsg}` : 'Marked as rejected. The order stays open in Katana. Please add a comment saying why.'));
   }
   return c.redirect(withMsg(back, `Saved.${driveNote}`, !driveNote));
 });
