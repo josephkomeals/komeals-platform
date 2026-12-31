@@ -10,7 +10,8 @@ import { Flash, KOSHER, KosherPill, isKosher, kosherLabel, MACHINE_TYPES, editor
 import { fetchKatanaItems } from './katana';
 import { UnitsSection, unitRoutes } from './units';
 import { QcSection } from '../../manager/qc-config';
-import { HistoryTab, InfoTab, ItemHeader, ItemListPane, TransactionsTab, tabsFor, type Tab } from './item-tabs';
+import { HistoryTab, InfoTab, ItemHeader, TransactionsTab, tabsFor, type Tab } from './item-tabs';
+import { ITEM_CSS, OverviewTab, RecipeTab, StatsRow, loadBatchTracked, loadStock } from './item-overview';
 import { NutritionTab, nutritionRoutes } from './nutrition';
 
 export const itemRoutes = new Hono<AppEnv>();
@@ -156,7 +157,7 @@ itemRoutes.get('/', async (c) => {
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr>
+              <tr data-panel={String(r.id)}>
                 <td style="padding-left:20px">
                   <a href={`/items/${r.id}${q || kind ? '?' + new URLSearchParams({ ...(q ? { q } : {}), ...(kind ? { kind } : {}) }) : ''}`}>{r.name}</a>
                 </td>
@@ -184,9 +185,33 @@ itemRoutes.get('/', async (c) => {
         <p class="card-b muted">{stats?.n ? 'No items match.' : 'No items yet. Click "Copy items from Katana" to bring them across.'}</p>
       )}
       {rows.length === 300 && <p class="card-b muted">Showing the first 300. Search or pick a type to narrow the list.</p>}
+      <style dangerouslySetInnerHTML={{ __html: ITEM_CSS }} />
+      <script dangerouslySetInnerHTML={{ __html: PANEL_JS }} />
     </Shell>,
   );
 });
+
+// Clicking a row opens the item in a side panel (Ctrl/Cmd-click on the name still opens the full page).
+const PANEL_JS = `
+(() => {
+  let bg = null, box = null, on = null;
+  const close = () => { bg?.remove(); box?.remove(); bg = box = null; on?.classList.remove('on'); on = null; };
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  document.querySelector('tbody')?.addEventListener('click', async (e) => {
+    const tr = e.target.closest('tr[data-panel]');
+    if (!tr || e.metaKey || e.ctrlKey || e.shiftKey || e.button > 0) return;
+    e.preventDefault(); close(); on = tr; tr.classList.add('on');
+    bg = document.createElement('div'); bg.className = 'ipanel-bg'; bg.onclick = close;
+    box = document.createElement('aside'); box.className = 'ipanel'; box.setAttribute('aria-label', 'Item');
+    box.innerHTML = '<p class="card-b muted">Loading…</p>';
+    document.body.append(bg, box);
+    const mine = box;
+    const html = await fetch('/items/' + tr.dataset.panel + '/panel' + location.search).then((r) => r.text()).catch(() => '<p class="card-b msg">Couldn’t open the item. Check your connection.</p>');
+    if (box !== mine) return;
+    box.innerHTML = html;
+    box.querySelector('[data-close-panel]')?.addEventListener('click', close);
+  });
+})();`;
 
 // ---------- Copy from Katana ----------
 
@@ -241,6 +266,44 @@ async function loadItem(db: D1Database, id: number) {
 
 itemRoutes.get('/:id{[0-9]+}', (c) => itemPage(c));
 
+/** What the Overview's Production card shows. */
+function factsOf(prod: { batch_qty?: number | null; kosher: string | null } | null, tasks: Task[], steps: Step[]) {
+  const batch = batchOf(prod, tasks);
+  const handsOn = tasks.length ? tasks.reduce((a, t) => a + (Number(t.setup_min) || 0) + ((Number(t.minutes) || 0) * (batch ?? t.per_qty ?? 1)) / (Number(t.per_qty) || 1), 0) : null;
+  return { prod, nTasks: tasks.length, nSteps: steps.length, handsOn, batch };
+}
+
+// The side panel on the Items list: header, numbers and the Overview cards, as a piece of page.
+itemRoutes.get('/:id{[0-9]+}/panel', async (c) => {
+  const user = c.get('user')!;
+  const data = await loadItem(c.env.DB, Number(c.req.param('id')));
+  if (!data) return c.html(<p class="card-b muted">That item no longer exists.</p>, 404);
+  const { item, prod, tasks, steps } = data;
+  const listQuery = new URLSearchParams(Object.entries({ q: c.req.query('q') ?? '', kind: c.req.query('kind') ?? '' }).filter(([, v]) => v)).toString();
+  const base = listQuery ? `&${listQuery}` : '';
+  const [stock, tracked] = await Promise.all([loadStock(c.env.DB, c.env.KATANA_API_KEY, item), loadBatchTracked(c.env.DB, c.env.KATANA_API_KEY, item)]);
+  return c.html(
+    <>
+      <ItemHeader
+        item={item}
+        tab="overview"
+        kosher={item.kind === 'material' ? null : prod?.kosher ?? null}
+        tracked={tracked}
+        unlocked={false}
+        editHref={null}
+        doneHref={null}
+        canEdit={user.role !== 'operator'}
+        listQuery={listQuery}
+        stats={<StatsRow item={item} stock={stock} base={base} />}
+        panel
+      />
+      <div class="tab-b">
+        <OverviewTab db={c.env.DB} item={item} stock={stock} tracked={tracked} facts={factsOf(prod, tasks, steps)} apiKey={c.env.KATANA_API_KEY} base={base} compact />
+      </div>
+    </>,
+  );
+});
+
 /** The item page. `again` re-shows the Production form with what was typed and the problem, instead of losing it. */
 async function itemPage(c: Context<AppEnv>, again?: { err: string; draft: Draft }) {
   const user = c.get('user')!;
@@ -249,24 +312,24 @@ async function itemPage(c: Context<AppEnv>, again?: { err: string; draft: Draft 
   if (!data) return c.redirect(withMsg('/items', 'That item no longer exists.', false));
   const { item, prod, tasks, steps } = data;
   const canEdit = user.role !== 'operator';
-  // Production lives on the Item info tab, under Units. Old links (?tab=production&edit=1) still work.
+  // Production lives on the Item info tab. Old links (?tab=production&edit=1) still work.
   const oldProd = c.req.query('tab') === 'production';
   const edit = canEdit ? (again ? 'production' : oldProd && c.req.query('edit') === '1' ? 'production' : c.req.query('edit') ?? '') : '';
-  const wanted = (oldProd || again ? 'info' : c.req.query('tab') ?? 'info') as Tab;
-  const tab: Tab = tabsFor(item).some((t) => t.key === wanted) ? wanted : 'info';
+  // Overview is the default, but opening a card to edit it (?edit=…) lands on Item info.
+  const wanted = (oldProd || again ? 'info' : c.req.query('tab') ?? (edit && edit !== '1' ? 'info' : 'overview')) as Tab;
+  const tab: Tab = tabsFor(item).some((t) => t.key === wanted) ? wanted : 'overview';
+  // Record discipline: the KoMeals cards on Item info are locked until Edit is clicked (or one is opened to edit).
+  const unlocked = canEdit && (c.req.query('unlock') === '1' || !!edit);
   const q = (c.req.query('q') ?? '').trim();
   const kind = c.req.query('kind') ?? '';
   const keep = new URLSearchParams();
   if (q) keep.set('q', q);
   if (kind) keep.set('kind', kind);
   const listQuery = keep.toString();
-  const editHref = !canEdit
-    ? null
-    : tab === 'info'
-      ? `/items/${id}?edit=units#units`
-      : tab === 'nutrition'
-          ? `/items/${id}?tab=nutrition&edit=1`
-          : null;
+  const base = listQuery ? `&${listQuery}` : '';
+  const editHref = !canEdit ? null : tab === 'nutrition' ? `/items/${id}?tab=nutrition&edit=1${base}` : `/items/${id}?tab=info&unlock=1${base}`;
+  const doneHref = tab === 'info' && unlocked && !edit ? `/items/${id}?tab=info${base}` : null;
+  const [stock, tracked] = await Promise.all([loadStock(c.env.DB, c.env.KATANA_API_KEY, item), loadBatchTracked(c.env.DB, c.env.KATANA_API_KEY, item)]);
 
   let body;
   let production = null;
@@ -288,7 +351,7 @@ async function itemPage(c: Context<AppEnv>, again?: { err: string; draft: Draft 
               {prod.by_name ? ` by ${prod.by_name}` : ''}
             </span>
           )}
-          {canEdit && !editing && (
+          {unlocked && !editing && (
             <a class="icon-btn" href={`/items/${id}?edit=production#production`} title={prod ? 'Edit production info' : 'Add production info'}>
               {prod ? (
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -313,7 +376,7 @@ async function itemPage(c: Context<AppEnv>, again?: { err: string; draft: Draft 
         ) : (
           <p class="card-b muted">
             No production info yet.{' '}
-            {canEdit ? 'Click "Add production info" to say who does each task, which machine it goes in, and how long it takes.' : ''}
+            {unlocked ? 'Click "Add" to say who does each task, which machine it goes in, and how long it takes.' : canEdit ? 'Click Edit at the top to add it.' : ''}
           </p>
         )}
       </section>
@@ -333,38 +396,43 @@ async function itemPage(c: Context<AppEnv>, again?: { err: string; draft: Draft 
     );
   } else if (tab === 'history') {
     body = <HistoryTab db={c.env.DB} item={item} />;
+  } else if (tab === 'recipe') {
+    body = <RecipeTab db={c.env.DB} item={item} apiKey={c.env.KATANA_API_KEY} />;
+  } else if (tab === 'overview') {
+    body = <OverviewTab db={c.env.DB} item={item} stock={stock} tracked={tracked} facts={factsOf(prod, tasks, steps)} apiKey={c.env.KATANA_API_KEY} base={base} />;
   } else {
+    // The Quality check card shows its own Edit button to office staff, so while locked it gets a view-only user.
+    const qcUser = unlocked ? user : { ...user, role: 'operator' as typeof user.role };
     body = (
       <InfoTab
         item={item}
         kosher={prod?.kosher ?? null}
-        apiKey={c.env.KATANA_API_KEY}
-        units={<UnitsSection db={c.env.DB} item={item} canEdit={canEdit} editing={edit === 'units'} check={c.req.query('check')} katanaKey={c.env.KATANA_API_KEY} />}
-        editingUnits={edit === 'units'}
-        production={
-          item.kind === 'material' ? (
-            production
-          ) : (
-            <>
-              {production}
-              <QcSection db={c.env.DB} itemId={id} user={user} editing={edit === 'qc'} />
-            </>
-          )
-        }
+        units={<UnitsSection db={c.env.DB} item={item} canEdit={unlocked} editing={edit === 'units'} check={c.req.query('check')} katanaKey={c.env.KATANA_API_KEY} />}
+        production={production ?? undefined}
+        qc={item.kind === 'material' ? undefined : <QcSection db={c.env.DB} itemId={id} user={qcUser} editing={unlocked && edit === 'qc'} />}
       />
     );
   }
 
   return c.html(
     <Shell title={item.name} path="/items" user={user} env={c.env.APP_ENV} flush>
-      <div class="split">
-        <ItemListPane db={c.env.DB} current={item} q={q} kind={kind} />
-        <div class="detail">
-          <ItemHeader item={item} tab={tab} kosher={item.kind === 'material' ? null : prod?.kosher ?? null} editHref={editHref} listQuery={listQuery} />
-          <div class="tab-b">
-            <Flash msg={again ? undefined : c.req.query('msg')} err={again?.err ?? c.req.query('err')} />
-            {body}
-          </div>
+      <style dangerouslySetInnerHTML={{ __html: ITEM_CSS }} />
+      <div class="detail">
+        <ItemHeader
+          item={item}
+          tab={tab}
+          kosher={item.kind === 'material' ? null : prod?.kosher ?? null}
+          tracked={tracked}
+          unlocked={unlocked}
+          editHref={unlocked ? null : editHref}
+          doneHref={doneHref}
+          canEdit={canEdit}
+          listQuery={listQuery}
+          stats={<StatsRow item={item} stock={stock} base={base} />}
+        />
+        <div class="tab-b">
+          <Flash msg={again ? undefined : c.req.query('msg')} err={again?.err ?? c.req.query('err')} />
+          {body}
         </div>
       </div>
     </Shell>,

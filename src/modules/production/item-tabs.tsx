@@ -1,185 +1,141 @@
-// Zoho Inventory style item page: item list on the left, the item on the right with tabs.
-// Products: Item info, Production, Nutrition, Transactions, History.
-// Ingredients and materials: Item info, Nutrition, Transactions, History.
+// Zoho Inventory style item page: header with tags and actions, a row of stock numbers, then tabs:
+// Overview, Item info, Recipe (Used in, for ingredients), Nutrition and allergens, Transactions, History.
 
 import type { Child } from 'hono/jsx';
 import { KosherPill, fmtNum, fmtWhen, kosherLabel } from './common';
-import { katanaGet, type KatanaMovement, type KatanaStock } from './katana';
+import { loadHistory } from './item-overview';
+import { katanaGet, type KatanaMovement } from './katana';
 import type { Item } from './items';
 
-export type Tab = 'info' | 'production' | 'nutrition' | 'transactions' | 'history';
+export type Tab = 'overview' | 'info' | 'recipe' | 'production' | 'nutrition' | 'transactions' | 'history';
 
 export const tabsFor = (it: Item): { key: Tab; label: string }[] => [
+  { key: 'overview', label: 'Overview' },
   { key: 'info', label: 'Item info' },
-  { key: 'nutrition', label: 'Nutrition' },
+  { key: 'recipe', label: it.kind === 'material' ? 'Used in' : 'Recipe' },
+  { key: 'nutrition', label: 'Nutrition and allergens' },
   { key: 'transactions', label: 'Transactions' },
   { key: 'history', label: 'History' },
 ];
 
 export const kindLabel = (it: Item) => (it.kind === 'material' ? 'Ingredient / material' : 'Product');
 
-// ---------- Left-hand item list ----------
-
-export async function ItemListPane(props: { db: D1Database; current: Item; q: string; kind: string }) {
-  const where: string[] = [];
-  const binds: unknown[] = [];
-  if (props.kind === 'product' || props.kind === 'material') {
-    where.push('kind = ?');
-    binds.push(props.kind);
-  }
-  if (props.q) {
-    where.push('(name LIKE ? OR sku LIKE ?)');
-    binds.push(`%${props.q}%`, `%${props.q}%`);
-  }
-  const rows = (
-    await props.db
-      .prepare(`SELECT id, name, sku, kind, uom FROM items ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY name LIMIT 500`)
-      .bind(...binds)
-      .all<Pick<Item, 'id' | 'name' | 'sku' | 'kind' | 'uom'>>()
-  ).results;
-  const keep = new URLSearchParams();
-  if (props.q) keep.set('q', props.q);
-  if (props.kind) keep.set('kind', props.kind);
-  const suffix = keep.toString() ? `?${keep}` : '';
-  return (
-    <aside class="ilist" aria-label="Items">
-      <div class="ilist-h">
-        <form method="get" action={`/items/${props.current.id}`}>
-          {props.q && <input type="hidden" name="q" value={props.q} />}
-          <select name="kind" class="title-select" aria-label="Which items" onchange="this.form.submit()">
-            <option value="">All items</option>
-            <option value="product" selected={props.kind === 'product'}>
-              Products
-            </option>
-            <option value="material" selected={props.kind === 'material'}>
-              Ingredients
-            </option>
-          </select>
-        </form>
-        <form method="get" action={`/items/${props.current.id}`}>
-          {props.kind && <input type="hidden" name="kind" value={props.kind} />}
-          <input name="q" value={props.q} placeholder="Search" aria-label="Search items" />
-        </form>
-      </div>
-      <div class="ilist-b">
-        {rows.map((r) => (
-          <a href={`/items/${r.id}${suffix}`} class={r.id === props.current.id ? 'on' : ''}>
-            <div class="n">{r.name}</div>
-            <div class="s">
-              <span>SKU: {r.sku ?? 'none'}</span>
-              <span class="t">{r.kind === 'material' ? 'Ingredient' : 'Product'}</span>
-            </div>
-          </a>
-        ))}
-        {!rows.length && <p class="card-b muted">No items match.</p>}
-      </div>
-      <script dangerouslySetInnerHTML={{ __html: "document.querySelector('.ilist-b a.on')?.scrollIntoView({block:'center'})" }} />
-    </aside>
-  );
-}
-
 // ---------- Header and tabs ----------
 
-export function ItemHeader(props: { item: Item; tab: Tab; kosher: string | null; editHref: string | null; listQuery: string }) {
+export function ItemHeader(props: {
+  item: Item;
+  tab: Tab;
+  kosher: string | null;
+  tracked: boolean | null;
+  unlocked: boolean;
+  editHref: string | null;
+  doneHref: string | null;
+  canEdit: boolean;
+  listQuery: string;
+  stats: Child;
+  panel?: boolean;
+}) {
   const it = props.item;
   const q = props.listQuery ? `&${props.listQuery}` : '';
   return (
     <>
-      <div class="detail-h">
-        <div style="flex:1;min-width:0">
+      <div class="ihead">
+        <div style="flex:1;min-width:240px">
           <h1>{it.name}</h1>
-          <p class="sub">
-            {kindLabel(it)}
-            {it.sku ? ` · SKU ${it.sku}` : ''}
-          </p>
+          <div class="itags">
+            <span class="pill">SKU {it.sku ?? 'none'}</span>
+            <span class="pill">{kindLabel(it)}</span>
+            {props.kosher && <KosherPill k={props.kosher} />}
+            {props.tracked && <span class="pill blue">Batch tracked</span>}
+            {!props.panel && props.canEdit && (props.unlocked ? <span class="pill orange">Unlocked for editing</span> : <span class="pill">Locked</span>)}
+            <span class="pill" title={`Name, SKU, category and units come from Katana. Last copied ${fmtWhen(it.synced_at)}.`}>
+              From Katana
+            </span>
+          </div>
         </div>
-        {props.kosher && <KosherPill k={props.kosher} />}
-        {props.editHref && (
-          <a class="icon-btn" href={props.editHref} title="Edit" aria-label="Edit">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" />
-            </svg>
-          </a>
-        )}
-        <a href={`/items${props.listQuery ? '?' + props.listQuery : ''}`} title="Close" aria-label="Back to all items" class="icon-btn plain">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-            <path d="M6 6l12 12M18 6L6 18" />
-          </svg>
-        </a>
+        <div class="iacts">
+          {props.panel ? (
+            <>
+              <a class="btn small" href={`/items/${it.id}${props.listQuery ? '?' + props.listQuery : ''}`}>
+                Open item
+              </a>
+              <button class="icon-btn plain" type="button" data-close-panel title="Close" aria-label="Close">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6L6 18" />
+                </svg>
+              </button>
+            </>
+          ) : (
+            <>
+              {props.doneHref ? (
+                <a class="btn small" href={props.doneHref}>
+                  Done
+                </a>
+              ) : (
+                props.editHref && (
+                  <a class="btn small ghost" href={props.editHref} title="Unlock the KoMeals cards to edit them">
+                    Edit
+                  </a>
+                )
+              )}
+              {it.kind !== 'material' && (
+                <a class="btn small ghost" href="/production/calendar" title="Make orders come from Katana for now: the production calendar plans them">
+                  Plan MO
+                </a>
+              )}
+              <details class="more">
+                <summary class="btn small ghost" aria-label="More actions">
+                  •••
+                </summary>
+                <div class="more-m">
+                  {props.canEdit && (
+                    <form method="post" action="/items/sync" style="margin:0">
+                      <button type="submit">Copy items again from Katana</button>
+                    </form>
+                  )}
+                  <a href={`/items/${it.id}?tab=history${q}`}>History</a>
+                  <a href={`/items${props.listQuery ? '?' + props.listQuery : ''}`}>Back to all items</a>
+                </div>
+              </details>
+              <a href={`/items${props.listQuery ? '?' + props.listQuery : ''}`} title="Close" aria-label="Back to all items" class="icon-btn plain">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6L6 18" />
+                </svg>
+              </a>
+            </>
+          )}
+        </div>
       </div>
-      <nav class="tabs" aria-label="Item sections">
-        {tabsFor(it).map((t) => (
-          <a href={`/items/${it.id}?tab=${t.key}${q}`} class={t.key === props.tab ? 'on' : ''} aria-current={t.key === props.tab ? 'page' : undefined}>
-            {t.label}
-          </a>
-        ))}
-      </nav>
+      {props.stats}
+      {!props.panel && (
+        <nav class="tabs" aria-label="Item sections">
+          {tabsFor(it).map((t) => (
+            <a href={`/items/${it.id}?tab=${t.key}${q}`} class={t.key === props.tab ? 'on' : ''} aria-current={t.key === props.tab ? 'page' : undefined}>
+              {t.label}
+            </a>
+          ))}
+        </nav>
+      )}
     </>
   );
 }
 
 // ---------- Item info ----------
 
-const n = (v: string | number | null | undefined) => (v == null || v === '' ? 0 : Number(v));
-
-async function StockPanel(props: { apiKey: string | undefined; item: Item }) {
-  const u = props.item.uom || 'pcs';
-  if (!props.apiKey) return <p class="muted">Stock shows here once the app can reach Katana.</p>;
-  let rows: KatanaStock[];
-  try {
-    rows = (await katanaGet<KatanaStock>(props.apiKey, `/inventory?variant_id=${props.item.katana_variant_id}`)).data;
-  } catch (e) {
-    return <p class="muted">Couldn't read stock from Katana: {(e as Error).message}</p>;
-  }
-  const sum = (k: keyof KatanaStock) => rows.reduce((a, r) => a + n(r[k] as string | null), 0);
-  const inStock = sum('quantity_in_stock');
-  const committed = sum('quantity_committed');
-  const expected = sum('quantity_expected');
-  const value = sum('value_in_stock');
-  const avg = inStock > 0 ? value / inStock : n(rows[0]?.average_cost);
-  return (
-    <>
-      <h3 class="h3">Stock (live from Katana)</h3>
-      <dl class="kv" style="grid-template-columns:150px 1fr">
-        <dt>In stock</dt>
-        <dd class={inStock < 0 ? 'minus' : ''}>
-          {fmtNum(inStock, 2)} {u}
-        </dd>
-        <dt>Committed</dt>
-        <dd>
-          {fmtNum(committed, 2)} {u}
-        </dd>
-        <dt>Available</dt>
-        <dd class={inStock - committed < 0 ? 'minus' : ''}>
-          {fmtNum(inStock - committed, 2)} {u}
-        </dd>
-      </dl>
-      <div class="boxes">
-        <div class="box">
-          <div class="v">{fmtNum(expected, 2)}</div>
-          <div class="k">Expected ({u})</div>
-        </div>
-        <div class="box">
-          <div class="v">£{fmtNum(avg, 2)}</div>
-          <div class="k">Average cost per {u}</div>
-        </div>
-        <div class="box" style="grid-column:span 2">
-          <div class="v">£{fmtNum(value, 2)}</div>
-          <div class="k">Stock value</div>
-        </div>
-      </div>
-    </>
-  );
-}
-
-export function InfoTab(props: { item: Item; kosher: string | null; apiKey: string | undefined; units: Child; editingUnits: boolean; production?: Child }) {
+/** Item info: Katana's details (read only, greyed), Units and Batch and use-by on the left; Production and Quality check on the right. */
+export function InfoTab(props: { item: Item; kosher: string | null; units: Child; production?: Child; qc?: Child }) {
   const it = props.item;
   return (
-    <>
-      <div class="cols">
-        <div>
-          <h3 class="h3">Primary details</h3>
-          <dl class="kv">
+    <div class="icols">
+      <div>
+        <section class="card katana-card" style="overflow:hidden">
+          <div class="card-h">
+            <h2 style="flex:1">Details</h2>
+            <span class="muted" style="font-size:13px">
+              From Katana · copied {fmtWhen(it.synced_at)}
+            </span>
+          </div>
+          <dl class="kv card-b" style="margin-top:0">
             <dt>Item name</dt>
             <dd>{it.name}</dd>
             <dt>Item type</dt>
@@ -190,19 +146,8 @@ export function InfoTab(props: { item: Item; kosher: string | null; apiKey: stri
             <dd>{it.category ?? <span class="muted">None</span>}</dd>
             <dt>Stock unit</dt>
             <dd>{it.uom || 'pcs'}</dd>
-            {it.kind !== 'material' && (
+            {it.kind === 'material' ? (
               <>
-                <dt>Pareve / Meaty</dt>
-                <dd>{props.kosher ? kosherLabel(props.kosher) : <span class="muted">Not set (see Production)</span>}</dd>
-                <dt>Made here</dt>
-                <dd>{it.is_producible ? 'Yes' : 'No'}</dd>
-              </>
-            )}
-          </dl>
-          {it.kind === 'material' && (
-            <>
-              <h3 class="h3" style="margin-top:28px">Purchase information</h3>
-              <dl class="kv">
                 <dt>Purchase unit</dt>
                 <dd>{it.purchase_uom ?? <span class="muted">Same as stock unit</span>}</dd>
                 {it.purchase_uom && it.purchase_uom_rate && (
@@ -213,28 +158,27 @@ export function InfoTab(props: { item: Item; kosher: string | null; apiKey: stri
                     </dd>
                   </>
                 )}
-              </dl>
-            </>
-          )}
-          <h3 class="h3" style="margin-top:28px">Katana</h3>
-          <dl class="kv">
+              </>
+            ) : (
+              <>
+                <dt>Pareve / Meaty</dt>
+                <dd>{props.kosher ? kosherLabel(props.kosher) : <span class="muted">Not set (see Production)</span>}</dd>
+                <dt>Made here</dt>
+                <dd>{it.is_producible ? 'Yes' : 'No'}</dd>
+              </>
+            )}
             <dt>Katana variant</dt>
             <dd>{it.katana_variant_id}</dd>
-            <dt>Last copied</dt>
-            <dd>{fmtWhen(it.synced_at)}</dd>
           </dl>
-          {!props.editingUnits && <div style="margin-top:28px">{props.units}</div>}
-        </div>
-        <div style="display:flex;flex-direction:column;gap:16px">
-          <div class="imgbox">Photos can be added here at a later step.</div>
-          <div class="panel">
-            <StockPanel apiKey={props.apiKey} item={it} />
-          </div>
-        </div>
+        </section>
+        {props.units}
       </div>
-      {props.editingUnits && props.units}
-      {props.production && <div style="margin-top:28px">{props.production}</div>}
-    </>
+      <div>
+        {props.production}
+        {props.qc}
+        {!props.production && !props.qc && <p class="muted">Production and quality check are set on products.</p>}
+      </div>
+    </div>
   );
 }
 
@@ -355,24 +299,8 @@ export async function TransactionsTab(props: { item: Item; apiKey: string | unde
 
 // ---------- History (our audit log) ----------
 
-const HIST_ENTITY: Record<string, string> = {
-  item_production: 'Production info',
-  item_units: 'Units',
-  item_nutrition: 'Nutrition',
-};
-const HIST_ACTION: Record<string, string> = { create: 'added', update: 'updated', delete: 'removed', lock: 'locked', unlock: 'unlocked' };
-
 export async function HistoryTab(props: { db: D1Database; item: Item }) {
-  const rows = (
-    await props.db
-      .prepare(
-        `SELECT a.at, a.entity, a.action, u.name AS who FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
-         WHERE a.entity IN ('item_production', 'item_units', 'item_nutrition') AND a.entity_id = ?
-         ORDER BY a.at DESC LIMIT 200`,
-      )
-      .bind(String(props.item.id))
-      .all<{ at: string; entity: string; action: string; who: string | null }>()
-  ).results;
+  const rows = await loadHistory(props.db, props.item.id, 200);
   return (
     <section class="card" style="overflow:hidden">
       <table>
@@ -387,7 +315,7 @@ export async function HistoryTab(props: { db: D1Database; item: Item }) {
             <tr>
               <td>{fmtWhen(r.at)}</td>
               <td>
-                {HIST_ENTITY[r.entity] ?? r.entity} {HIST_ACTION[r.action] ?? r.action}
+                {r.what}
                 <span class="muted"> by {r.who ?? 'the system'}</span>
               </td>
             </tr>
