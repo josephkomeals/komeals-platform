@@ -7,6 +7,7 @@ import { audit } from '../../shared/auth';
 import type { AppEnv } from '../../shared/types';
 import { fmtNum, numField, withMsg } from './common';
 import type { Item } from './items';
+import { katanaGet } from './katana';
 
 export const unitRoutes = new Hono<AppEnv>();
 
@@ -114,7 +115,7 @@ const kindLabel = (u: Unit, base: string) => {
   return u.source === 'standard' ? 'Standard' : 'Custom';
 };
 
-export async function UnitsSection(props: { db: D1Database; item: Item; canEdit: boolean; editing: boolean; check?: string }) {
+export async function UnitsSection(props: { db: D1Database; item: Item; canEdit: boolean; editing: boolean; check?: string; katanaKey?: string }) {
   const { item: it } = props;
   const base = baseOf(it);
   const units = await loadUnits(props.db, it);
@@ -122,14 +123,24 @@ export async function UnitsSection(props: { db: D1Database; item: Item; canEdit:
     (n) => dimOf(base) && stdFactor(n, base) !== null && !units.some((u) => norm(u.name) === n),
   );
   const check = numField(props.check, 0) || 0;
+  // Batch tracking lives in Katana; ask it once for this item so the use-by setting only shows where it matters.
+  let tracked = false;
+  if (props.katanaKey && it.shelf_life_days !== undefined) {
+    try {
+      const r = await katanaGet<{ id: number; product_or_material?: { batch_tracked?: boolean } }>(props.katanaKey, `/variants?ids[]=${it.katana_variant_id}&extend=product_or_material`);
+      tracked = !!r.data[0]?.product_or_material?.batch_tracked;
+    } catch {
+      tracked = it.shelf_life_days != null; // Katana busy: still show a saved setting
+    }
+  }
   return (
+    <>
     <section class="card" style="overflow:hidden" id="units">
       <div class="card-h">
         <h2 style="flex:1">Units</h2>
         {!props.editing && (
           <span class="muted" style="font-size:12.5px">
             Kitchen app: {it.unit_mode === 'fixed' ? 'always the default unit' : 'best-fit unit'}
-            {it.shelf_life_days != null ? ` · use by ${it.shelf_life_days} day${it.shelf_life_days === 1 ? '' : 's'} after made` : ''}
           </span>
         )}
         {props.canEdit && !props.editing && (
@@ -196,6 +207,26 @@ export async function UnitsSection(props: { db: D1Database; item: Item; canEdit:
         </>
       )}
     </section>
+    {tracked && (
+      <section class="card" id="use-by">
+        <div class="card-h">
+          <h2 style="flex:1">Batch and use-by</h2>
+          <span class="muted" style="font-size:12.5px">Batch tracked in Katana</span>
+        </div>
+        <form class="card-b" method="post" action={`/items/${it.id}/shelf-life`} style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0">
+          <span>Default use-by:</span>
+          <input name="shelf_life_days" value={it.shelf_life_days != null ? String(it.shelf_life_days) : ''} inputmode="numeric" placeholder="e.g. 3" style="width:70px" disabled={!props.canEdit} />
+          <span>days after it’s made or received</span>
+          {props.canEdit && (
+            <button class="btn" type="submit">
+              Save
+            </button>
+          )}
+          <span class="muted" style="font-size:12.5px;flex-basis:100%">The Kitchen app fills in the expiry date from this when an order is closed (operators can change it). It goes on the Katana batch and the label.</span>
+        </form>
+      </section>
+    )}
+    </>
   );
 }
 
@@ -283,13 +314,6 @@ function UnitsForm(props: { item: Item; base: string; units: Unit[]; missingStd:
             Always the operator default unit
           </label>
         </fieldset>
-        {props.item.shelf_life_days !== undefined && (
-          <label style="flex-direction:row;align-items:center;gap:8px;margin:0 0 12px;color:var(--ink)">
-            Use by
-            <input name="shelf_life_days" value={props.item.shelf_life_days != null ? String(props.item.shelf_life_days) : ''} inputmode="numeric" placeholder="e.g. 3" style="width:70px" />
-            days after it's made (the Kitchen app's default expiry date for new batches; leave empty for none)
-          </label>
-        )}
         {props.missingStd.length > 0 && (
           <label style="flex-direction:row;align-items:center;gap:6px;margin-bottom:12px">
             <input type="checkbox" name="add_std" value="1" style="height:auto" />
@@ -370,12 +394,8 @@ unitRoutes.post('/:id{[0-9]+}/units', async (c) => {
   const db = c.env.DB;
   const mode = s('unit_mode') === 'fixed' ? 'fixed' : 'auto';
   const hasMode = it.unit_mode !== undefined; // column exists once database update 0009 is applied
-  const hasLife = it.shelf_life_days !== undefined; // column exists once database update 0023 is applied
-  const lifeRaw = s('shelf_life_days');
-  const life = lifeRaw === '' ? null : Math.min(3650, Math.max(0, Math.round(Number(lifeRaw)) || 0));
   await db.batch([
     ...(hasMode ? [db.prepare('UPDATE items SET unit_mode = ? WHERE id = ?').bind(mode, id)] : []),
-    ...(hasLife ? [db.prepare('UPDATE items SET shelf_life_days = ? WHERE id = ?').bind(life, id)] : []),
     db.prepare('DELETE FROM item_units WHERE item_id = ?').bind(id),
     ...out.map((u, i) =>
       db
@@ -386,6 +406,26 @@ unitRoutes.post('/:id{[0-9]+}/units', async (c) => {
     ),
   ]);
   const slim = (us: Unit[]) => us.map(({ name, eq_qty, eq_unit, factor, show_operators, is_default }) => ({ name, eq_qty, eq_unit, factor, show_operators, is_default }));
-  await audit(db, c.get('user')!.id, 'item_units', id, 'update', { item: it.name, before: slim(before), after: slim(out), ...(hasMode && mode !== it.unit_mode ? { kitchen_units: { before: it.unit_mode, after: mode } } : {}), ...(hasLife && life !== it.shelf_life_days ? { shelf_life_days: { before: it.shelf_life_days, after: life } } : {}) });
+  await audit(db, c.get('user')!.id, 'item_units', id, 'update', { item: it.name, before: slim(before), after: slim(out), ...(hasMode && mode !== it.unit_mode ? { kitchen_units: { before: it.unit_mode, after: mode } } : {}) });
   return c.redirect(withMsg(`/items/${id}`, 'Units saved.') + '#units');
+});
+
+// ---------- Default use-by (batch-tracked items) ----------
+
+unitRoutes.post('/:id{[0-9]+}/shelf-life', async (c) => {
+  const user = c.get('user')!;
+  const id = Number(c.req.param('id'));
+  if (user.role === 'operator') return c.text('Only managers and admins can change this.', 403);
+  const f = await c.req.parseBody();
+  const raw = String(f['shelf_life_days'] ?? '').trim();
+  const life = raw === '' ? null : Math.min(3650, Math.max(0, Math.round(Number(raw)) || 0));
+  const it = await c.env.DB.prepare('SELECT * FROM items WHERE id = ?').bind(id).first<Item>();
+  if (!it) return c.notFound();
+  try {
+    await c.env.DB.prepare('UPDATE items SET shelf_life_days = ? WHERE id = ?').bind(life, id).run();
+  } catch {
+    return c.redirect(withMsg(`/items/${id}`, 'Apply the latest database update (Settings → Database) first.', false));
+  }
+  await audit(c.env.DB, user.id, 'item', id, 'shelf_life', { item: it.name, before: it.shelf_life_days ?? null, after: life });
+  return c.redirect(withMsg(`/items/${id}`, life == null ? 'Default use-by cleared.' : `Default use-by set to ${life} day${life === 1 ? '' : 's'}.`) + '#use-by');
 });

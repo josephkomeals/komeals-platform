@@ -338,7 +338,7 @@ async function itemPage(c: Context<AppEnv>, again?: { err: string; draft: Draft 
         item={item}
         kosher={prod?.kosher ?? null}
         apiKey={c.env.KATANA_API_KEY}
-        units={<UnitsSection db={c.env.DB} item={item} canEdit={canEdit} editing={edit === 'units'} check={c.req.query('check')} />}
+        units={<UnitsSection db={c.env.DB} item={item} canEdit={canEdit} editing={edit === 'units'} check={c.req.query('check')} katanaKey={c.env.KATANA_API_KEY} />}
         editingUnits={edit === 'units'}
         production={production}
       />

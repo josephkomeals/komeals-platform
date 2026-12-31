@@ -372,12 +372,6 @@ stepRoutes.post('/step/:id{[0-9]+}/close', async (c) => {
     if (outTracked && !batchCode) return c.redirect(withMsg(back, 'Enter the batch code for what you made.', false));
     const expiry = /^\d{4}-\d{2}-\d{2}$/.test(String(form['expiry'] ?? '')) ? String(form['expiry']) : null;
 
-    let step = { ok: true, secs: 0, body: {} as Record<string, unknown> };
-    if (row.status !== 'COMPLETED') step = await finishStep(db, key, user, me, row, 'close');
-    if (!step.ok) {
-      await audit(db, user.id, 'katana_operation', row.id, 'done', { mo: moId, operation: row.operation_name, katana: step.body, verified: false });
-      return c.redirect(withMsg(back, 'The last job didn’t show as done in Katana, so the order wasn’t closed. Check again in a minute.', false));
-    }
     // Ingredients: real amounts (only where they differ) and the batch each batch-tracked one came from.
     const changedIng: { recipe_row: number; before: number; after: number }[] = [];
     for (const r of recipe) {
@@ -414,15 +408,31 @@ stepRoutes.post('/step/:id{[0-9]+}/close', async (c) => {
       }
       if (existing && expiry) await katanaPatch(key, `/batch_stocks/${outBatchId}`, { expiration_date: `${expiry}T10:00:00.000Z` });
     }
-    // The order: how much was made (if not the plan) and its batch, then Done.
-    const moBody: Record<string, unknown> = {};
+    // The order: how much was made (if not the plan), its batch, and a note of who closed it on which app —
+    // Katana's own activity log always shows the API key's owner, so the note says who really did it.
+    // This all goes in BEFORE the last step is completed: completing it can make Katana record the output
+    // in its own default batch (e.g. "MO-1613 Shabbos Box") instead of ours.
+    const who = me?.operator_name ?? user.name;
+    const stamp = new Date().toLocaleString('en-GB', { timeZone: 'Europe/London', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const stepNames = [...new Set(times.map((t) => `${t.operation_name ?? 'Job'}: ${t.operator_name}`))];
+    const note = `${stamp} - Done as recipe by ${who} on the Kitchen app (${made} made${outTracked ? `, batch ${batchCode}` : ''}${expiry ? `, use by ${expiry}` : ''}${stepNames.length ? `; ${stepNames.join(', ')}` : ''})`;
+    const moBody: Record<string, unknown> = { additional_info: mo.additional_info ? `${mo.additional_info}\n${note}` : note };
     if (Math.abs(made - planned) > 1e-9) moBody.actual_quantity = made;
-    if (outBatchId) moBody.traceability = [{ batch_id: outBatchId }];
-    if (Object.keys(moBody).length > 1) moBody.additional_info = mo.additional_info ?? ''; // a multi-field change can blank the notes otherwise
-    if (Object.keys(moBody).length) await katanaPatch(key, `/manufacturing_orders/${moId}`, moBody);
-    await katanaPatch(key, `/manufacturing_orders/${moId}`, { status: 'DONE' });
+    if (outBatchId) moBody.traceability = [{ batch_id: outBatchId, quantity: String(made) }];
+    await katanaPatch(key, `/manufacturing_orders/${moId}`, moBody);
+
+    let step = { ok: true, secs: 0, body: {} as Record<string, unknown> };
+    if (row.status !== 'COMPLETED') step = await finishStep(db, key, user, me, row, 'close');
+    if (!step.ok) {
+      await audit(db, user.id, 'katana_operation', row.id, 'done', { mo: moId, operation: row.operation_name, katana: step.body, verified: false });
+      return c.redirect(withMsg(back, 'The last job didn’t show as done in Katana, so the order wasn’t closed. Check again in a minute.', false));
+    }
+    const mid = (await (await fetch(`${BASE}/manufacturing_orders/${moId}`, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } })).json()) as { status: string };
+    if (mid.status !== 'DONE') await katanaPatch(key, `/manufacturing_orders/${moId}`, { status: 'DONE' });
     const after = await fetch(`${BASE}/manufacturing_orders/${moId}`, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } });
-    const ok = after.ok && ((await after.json()) as { status: string }).status === 'DONE';
+    const fin = after.ok ? ((await after.json()) as { status: string; batch_transactions?: { batch_id: number | null }[] }) : null;
+    const ok = fin?.status === 'DONE';
+    const batchOk = !outBatchId || !!fin?.batch_transactions?.some((b) => b.batch_id === outBatchId);
     await dropKatanaCache(db, 'op_jobs');
     await audit(db, user.id, 'katana_make_order', moId, 'done_as_recipe', {
       order_no: mo.order_no,
@@ -433,7 +443,10 @@ stepRoutes.post('/step/:id{[0-9]+}/close', async (c) => {
       ingredient_amounts_changed: changedIng,
       ingredient_batches: ingBatches.map((b) => ({ recipe_row: b.row.id, batch_id: b.batchId, qty: b.qty })),
       verified: ok,
+      batch_verified: batchOk,
     });
+    if (ok && !batchOk)
+      return c.redirect(withMsg('/op', `${mo.order_no} is done, but Katana put it in a different batch, not ${batchCode}. Please tell the office.`, false));
     return c.redirect(
       ok
         ? withMsg(

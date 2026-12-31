@@ -101,8 +101,8 @@ operatorRoutes.get('/', async (c) => {
   let rows: OpRow[] = [];
   let ops: Operator[] = [];
   try {
-    // One shared snapshot for every tablet, refreshed at most every 90 seconds (Katana allows about 60 requests a minute).
-    ({ mos, ops, rows } = await cachedKatana(c.env.DB, 'op_jobs', 90, async () => {
+    // One shared snapshot for every tablet, refreshed at most every 45 seconds (Katana allows about 60 requests a minute).
+    ({ mos, ops, rows } = await cachedKatana(c.env.DB, 'op_jobs', 45, async () => {
       const mosAll: MO[] = [];
       for (const st of ['IN_PROGRESS', 'NOT_STARTED']) mosAll.push(...(await allPages<MO>(key, `/manufacturing_orders?status=${st}`, 4)));
       const opsList = (await katanaGet<Operator>(key, '/operators?limit=250')).data;
