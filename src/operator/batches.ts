@@ -69,3 +69,15 @@ export async function variantUoms(key: string, variantIds: number[]) {
   }
   return out;
 }
+
+/** Whether an item has Quality check switched on (managers app's item_qc table, migration 0043 on their branch).
+ *  Null when that table isn't there yet; callers then fall back to "final dishes go to QC". Kept here rather
+ *  than imported so the Kitchen app doesn't depend on the managers module. */
+export async function qcOn(db: D1Database, variantId: number): Promise<boolean | null> {
+  try {
+    const r = await db.prepare('SELECT q.enabled FROM item_qc q JOIN items i ON i.id = q.item_id WHERE i.katana_variant_id = ?').bind(variantId).first<{ enabled: number }>();
+    return !!r?.enabled;
+  } catch {
+    return null;
+  }
+}
