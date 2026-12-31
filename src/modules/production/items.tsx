@@ -9,6 +9,7 @@ import type { AppEnv } from '../../shared/types';
 import { Flash, KOSHER, KosherPill, isKosher, kosherLabel, MACHINE_TYPES, editorsOnlyForPosts, fmtNum, fmtWhen, loadResources, numField, withMsg, type Resource } from './common';
 import { fetchKatanaItems } from './katana';
 import { UnitsSection, unitRoutes } from './units';
+import { QcSection } from '../../manager/qc-config';
 import { HistoryTab, InfoTab, ItemHeader, ItemListPane, TransactionsTab, tabsFor, type Tab } from './item-tabs';
 import { NutritionTab, nutritionRoutes } from './nutrition';
 
@@ -340,7 +341,16 @@ async function itemPage(c: Context<AppEnv>, again?: { err: string; draft: Draft 
         apiKey={c.env.KATANA_API_KEY}
         units={<UnitsSection db={c.env.DB} item={item} canEdit={canEdit} editing={edit === 'units'} check={c.req.query('check')} katanaKey={c.env.KATANA_API_KEY} />}
         editingUnits={edit === 'units'}
-        production={production}
+        production={
+          item.kind === 'material' ? (
+            production
+          ) : (
+            <>
+              {production}
+              <QcSection db={c.env.DB} itemId={id} user={user} editing={edit === 'qc'} />
+            </>
+          )
+        }
       />
     );
   }

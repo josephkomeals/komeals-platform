@@ -25,6 +25,7 @@ import m0024 from '../../migrations/0024_op_pending_close.sql';
 import m0040 from '../../migrations/0040_manager_app.sql';
 import m0041 from '../../migrations/0041_qc_drive_and_batch.sql';
 import m0042 from '../../migrations/0042_recipe_reviews.sql';
+import m0043 from '../../migrations/0043_item_quality_check.sql';
 
 export const MIGRATIONS: { name: string; sql: string }[] = [
   { name: '0001_foundation.sql', sql: m0001 },
@@ -50,6 +51,7 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   { name: '0040_manager_app.sql', sql: m0040 },
   { name: '0041_qc_drive_and_batch.sql', sql: m0041 },
   { name: '0042_recipe_reviews.sql', sql: m0042 },
+  { name: '0043_item_quality_check.sql', sql: m0043 },
 ];
 
 /** Split a migration file into statements: drop -- comments, split on ; at line ends. */

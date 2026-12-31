@@ -15,6 +15,7 @@ import { addDays, allPages, cachedKatanaMeta, dropKatanaCache, londonDay } from 
 import { closeMakeOrder, operatorsCached } from '../operator/steps';
 import { todayBatchCode } from '../operator/batches';
 import { DiffList, recipeDiffs, recipeRoutes } from './recipes';
+import { itemByVariant, loadQuestions, qcConfigRoutes, qcVariants, type Question } from './qc-config';
 import { driveConnection, driveRoutes, fetchPhoto, folderLink, photoName, renamePhoto, uploadPhoto } from './drive';
 
 export const managerRoutes = new Hono<AppEnv>();
@@ -145,6 +146,7 @@ async function counts(db: D1Database, user: User) {
 managerRoutes.get('/', (c) => c.redirect('/manager/jobs'));
 managerRoutes.route('/', driveRoutes);
 managerRoutes.route('/', recipeRoutes);
+managerRoutes.route('/', qcConfigRoutes);
 
 // ---------- Jobs: unassigned / all, tick several, assign ----------
 
@@ -362,7 +364,7 @@ managerRoutes.post('/jobs/assign', async (c) => {
 // Final dish = a make order linked to a sales order (sub-recipe orders aren't). "Show all finished" lifts that filter.
 
 type DoneMO = { id: number; order_no: string; variant_id: number; done_date: string | null; is_linked_to_sales_order: boolean; actual_quantity: number | null };
-type QC = { id: number; katana_mo_id: number; order_no: string | null; product_name: string | null; taste_rating: number | null; batch_code: string | null; expiry_date: string | null; made_qty: number | null; result: 'draft' | 'approved' | 'rejected'; checked_by: number | null; checked_at: string | null; checker?: string | null };
+type QC = { id: number; katana_mo_id: number; order_no: string | null; product_name: string | null; taste_rating: number | null; batch_code: string | null; expiry_date: string | null; made_qty: number | null; item_id?: number | null; result: 'draft' | 'approved' | 'rejected'; checked_by: number | null; checked_at: string | null; checker?: string | null };
 
 /** Orders finished in the last 7 days: one Katana read every 5 minutes, shared by everyone. */
 const doneMos = (db: D1Database, key: string) =>
@@ -418,7 +420,8 @@ managerRoutes.get('/qc', async (c) => {
       </Page>,
     );
   }
-  const finals = mos.filter((m) => showAll || m.is_linked_to_sales_order);
+  const qcOn = await qcVariants(c.env.DB); // items with Quality check switched on (null before the update)
+  const finals = mos.filter((m) => showAll || (qcOn ? qcOn.has(m.variant_id) : m.is_linked_to_sales_order));
   const pending = await pendingQc(c.env.DB);
   const openMos = pending.length ? await openMoInfo(c.env) : new Map<number, MO>();
   const pendNames = await namesByVariant(c.env.DB, pending.map((p) => openMos.get(p.katana_mo_id)?.variant_id ?? 0).filter(Boolean));
@@ -441,7 +444,7 @@ managerRoutes.get('/qc', async (c) => {
           </a>
         </div>
         <a class="muted" href={qs({ all: !showAll })} style="font-size:13px">
-          {showAll ? 'Only final dishes (linked to a sales order)' : 'Show all finished orders, sub-recipes too'}
+          {showAll ? 'Only items with Quality check on' : 'Show all finished orders'}
         </a>
         <span class="muted" style="margin-left:auto;font-size:12.5px">
           Finished in the last 7 days{staleAt ? ` · Katana busy, list from ${fmtWhen(staleAt)}` : ''}
@@ -605,43 +608,134 @@ function Comments(props: { entity: 'task' | 'qc' | 'mo'; id: number; back: strin
   );
 }
 
+/** Which item a QC check is for: from the open order (sent to QC) or the finished-orders list. Our database and caches only. */
+async function qcContext(env: AppEnv['Bindings'], moId: number, q: QC | null) {
+  let orderNo = q?.order_no ?? null;
+  let product = q?.product_name ?? null;
+  let itemId = q?.item_id ?? null;
+  let madeDefault = '';
+  let batchDefault = '';
+  let expiryDefault = '';
+  const pend = (await pendingQc(env.DB)).find((p) => p.katana_mo_id === moId) ?? null;
+  let variant: number | null = null;
+  if (pend) {
+    const m = (await openMoInfo(env)).get(moId);
+    orderNo = orderNo ?? pend.order_no ?? m?.order_no ?? null;
+    if (m) {
+      variant = m.variant_id;
+      madeDefault = String(m.planned_quantity ?? '');
+    }
+    batchDefault = todayBatchCode();
+  } else if (env.KATANA_API_KEY) {
+    const m = (await doneMos(env.DB, env.KATANA_API_KEY).catch(() => null))?.value.find((x) => x.id === moId);
+    if (m) {
+      variant = m.variant_id;
+      orderNo = orderNo ?? m.order_no;
+      if (m.actual_quantity != null) madeDefault = String(m.actual_quantity);
+    }
+  }
+  if (variant) {
+    const it = await itemByVariant(env.DB, variant);
+    product = product ?? it?.name ?? `Item ${variant}`;
+    itemId = itemId ?? it?.id ?? null;
+    if (pend && it?.shelf_life_days != null) expiryDefault = addDays(londonDay(new Date()), it.shelf_life_days);
+  }
+  const questions = itemId ? await loadQuestions(env.DB, itemId) : [];
+  return { orderNo, product, itemId, madeDefault, batchDefault, expiryDefault, pend, questions };
+}
+
+type Answer = { id: number; question_id: number; value: string | null; has_photo: number };
+/** Latest answer per question (a new answer row is added each time one changes). */
+async function latestAnswers(db: D1Database, qcId: number) {
+  const rows = (
+    await db
+      .prepare("SELECT id, question_id, value, (photo_b64 IS NOT NULL AND photo_b64 != '') OR drive_file_id IS NOT NULL AS has_photo FROM qc_answers WHERE qc_id = ? ORDER BY id")
+      .bind(qcId)
+      .all<Answer>()
+      .catch(() => ({ results: [] as Answer[] }))
+  ).results;
+  return new Map(rows.map((r) => [r.question_id, r]));
+}
+
+function QuestionField(props: { q: Question; a?: Answer; locked: boolean }) {
+  const { q, a, locked } = props;
+  const name = `q_${q.id}`;
+  const label = (
+    <div style="margin-bottom:6px">
+      <strong>{q.label}</strong>
+      {q.required ? '' : <span class="muted"> (optional)</span>}
+    </div>
+  );
+  if (q.type === 'photo')
+    return (
+      <div class="qcph">
+        {label}
+        {a?.has_photo ? <img src={`/manager/qc/answer-photo/${a.id}`} alt={q.label} data-prev={String(q.id)} /> : <div class="empty" data-prev={String(q.id)}>No photo yet</div>}
+        {!locked && (
+          <>
+            <input type="file" accept="image/*" capture="environment" data-kind={String(q.id)} aria-label={q.label} />
+            <input type="hidden" name={`photo_${q.id}`} />
+          </>
+        )}
+      </div>
+    );
+  const v = a?.value ?? '';
+  return (
+    <fieldset style="border:0;padding:0;margin:0" disabled={locked}>
+      {label}
+      {q.type === 'rating' ? (
+        <div class="stars">
+          {[1, 2, 3, 4, 5].map((n) => (
+            <label>
+              <input type="radio" name={name} value={String(n)} checked={v === String(n)} />
+              <span>{n}</span>
+            </label>
+          ))}
+        </div>
+      ) : q.type === 'yesno' ? (
+        <div class="stars">
+          {['Yes', 'No'].map((o) => (
+            <label>
+              <input type="radio" name={name} value={o} checked={v === o} />
+              <span style="width:64px">{o}</span>
+            </label>
+          ))}
+        </div>
+      ) : q.type === 'choice' ? (
+        <select name={name} style="min-width:220px">
+          <option value="">Pick…</option>
+          {(q.options ?? '').split('\n').filter(Boolean).map((o) => (
+            <option value={o} selected={v === o}>
+              {o}
+            </option>
+          ))}
+        </select>
+      ) : q.type === 'number' ? (
+        <input type="number" step="any" name={name} value={v} style="width:160px" />
+      ) : (
+        <textarea name={name} maxlength={2000}>
+          {v}
+        </textarea>
+      )}
+    </fieldset>
+  );
+}
+
 managerRoutes.get('/qc/:mo{[0-9]+}', async (c) => {
   const user = c.get('user')!;
   if (!(await ready(c.env.DB))) return c.html(<NotReady user={user} env={c.env.APP_ENV} tab="qc" />);
   const moId = Number(c.req.param('mo'));
   const q = await c.env.DB.prepare('SELECT q.*, u.name AS checker FROM qc_checks q LEFT JOIN users u ON u.id = q.checked_by WHERE katana_mo_id = ?').bind(moId).first<QC>();
-  // Order details: from our QC record if there is one, else from the shared finished-orders list (no extra Katana read).
-  let orderNo = q?.order_no ?? null;
-  let product = q?.product_name ?? null;
-  let madeDefault = '';
-  let batchDefault = '';
-  let expiryDefault = '';
-  const pend = (await pendingQc(c.env.DB)).find((p) => p.katana_mo_id === moId) ?? null;
-  if (pend) {
-    // Sent to QC by the kitchen: the order is still open, so its details are in the shared job list.
-    const m = (await openMoInfo(c.env)).get(moId);
-    orderNo = orderNo ?? pend.order_no ?? m?.order_no ?? null;
-    if (m) {
-      madeDefault = String(m.planned_quantity ?? '');
-      const it = await c.env.DB.prepare('SELECT name, shelf_life_days FROM items WHERE katana_variant_id = ?').bind(m.variant_id).first<{ name: string; shelf_life_days: number | null }>().catch(() => null);
-      product = product ?? it?.name ?? `Item ${m.variant_id}`;
-      if (it?.shelf_life_days != null) expiryDefault = addDays(londonDay(new Date()), it.shelf_life_days);
-    }
-    batchDefault = todayBatchCode();
-  }
-  if (!pend && c.env.KATANA_API_KEY) {
-    const m = (await doneMos(c.env.DB, c.env.KATANA_API_KEY).catch(() => null))?.value.find((x) => x.id === moId);
-    if (m?.actual_quantity != null) madeDefault = String(m.actual_quantity);
-    if (m && (!orderNo || !product)) {
-      orderNo = m.order_no;
-      product = (await namesByVariant(c.env.DB, [m.variant_id])).get(m.variant_id) ?? `Item ${m.variant_id}`;
-    }
-  }
-  const photos = q ? (await c.env.DB.prepare('SELECT id, kind FROM qc_photos WHERE qc_id = ? ORDER BY id').bind(q.id).all<{ id: number; kind: string }>()).results : [];
+  const { orderNo, product, madeDefault, batchDefault, expiryDefault, pend, questions } = await qcContext(c.env, moId, q);
+  const custom = questions.length > 0; // the item's own QC questions; otherwise the standard three photos + taste
+  const photos = q && !custom ? (await c.env.DB.prepare('SELECT id, kind FROM qc_photos WHERE qc_id = ? ORDER BY id').bind(q.id).all<{ id: number; kind: string }>()).results : [];
   const latest = new Map(photos.map((p) => [p.kind, p.id])); // last upload of each kind wins
+  const answers = q && custom ? await latestAnswers(c.env.DB, q.id) : new Map<number, Answer>();
   const locked = !!q && q.result !== 'draft';
   const back = `/manager/qc/${moId}`;
   const cnt = await counts(c.env.DB, user);
+  const photoQs = questions.filter((x) => x.type === 'photo');
+  const otherQs = questions.filter((x) => x.type !== 'photo');
   return c.html(
     <Page title={`QC ${orderNo ?? ''}`} user={user} env={c.env.APP_ENV} tab="qc" counts={cnt} msg={c.req.query('msg')} err={c.req.query('err')}>
       <p style="margin:0 0 12px">
@@ -656,29 +750,41 @@ managerRoutes.get('/qc/:mo{[0-9]+}', async (c) => {
         </div>
         <form class="card-b" method="post" action={`/manager/qc/${moId}`} id="qcform" style="display:flex;flex-direction:column;gap:18px">
           <input type="hidden" name="order_no" value={orderNo ?? ''} />
+          <input type="hidden" name="product" value={product ?? ''} />
           {pend && !locked && (
             <div class="msg ok" style="margin:0">
               Sent to QC by {pend.operator_name ?? 'the kitchen'}. Approving closes this order in Katana: it adds the quantity made to stock in the batch below, with this use-by date, and uses the ingredients scaled to the quantity made.
             </div>
           )}
-          <input type="hidden" name="product" value={product ?? ''} />
-          <div class="qcgrid">
-            {PHOTO_KINDS.map((p) => {
-              const pid = latest.get(p.kind);
-              return (
-                <div class="qcph">
-                  <strong>{p.label}</strong>
-                  {pid ? <img src={`/manager/qc/photo/${pid}`} alt={p.label} data-prev={p.kind} /> : <div class="empty" data-prev={p.kind}>No photo yet</div>}
-                  {!locked && (
-                    <>
-                      <input type="file" accept="image/*" capture="environment" data-kind={p.kind} aria-label={p.label} />
-                      <input type="hidden" name={`photo_${p.kind}`} />
-                    </>
-                  )}
+          {custom ? (
+            <>
+              {photoQs.length > 0 && (
+                <div class="qcgrid">
+                  {photoQs.map((x) => (
+                    <QuestionField q={x} a={answers.get(x.id)} locked={locked} />
+                  ))}
                 </div>
-              );
-            })}
-          </div>
+              )}
+            </>
+          ) : (
+            <div class="qcgrid">
+              {PHOTO_KINDS.map((p) => {
+                const pid = latest.get(p.kind);
+                return (
+                  <div class="qcph">
+                    <strong>{p.label}</strong>
+                    {pid ? <img src={`/manager/qc/photo/${pid}`} alt={p.label} data-prev={p.kind} /> : <div class="empty" data-prev={p.kind}>No photo yet</div>}
+                    {!locked && (
+                      <>
+                        <input type="file" accept="image/*" capture="environment" data-kind={p.kind} aria-label={p.label} />
+                        <input type="hidden" name={`photo_${p.kind}`} />
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
           <fieldset style="border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,220px));gap:12px" disabled={locked}>
             <label>
               <div class="muted" style="font-size:12.5px">Batch code</div>
@@ -693,20 +799,24 @@ managerRoutes.get('/qc/:mo{[0-9]+}', async (c) => {
               <input type="number" name="made" step="any" min="0" value={q?.made_qty != null ? String(q.made_qty) : madeDefault} style="width:100%" />
             </label>
           </fieldset>
-          <fieldset style="border:0;padding:0;margin:0" disabled={locked}>
-            <legend style="margin-bottom:6px">Taste rating</legend>
-            <div class="stars">
-              {[1, 2, 3, 4, 5].map((n) => (
-                <label>
-                  <input type="radio" name="taste" value={String(n)} checked={q?.taste_rating === n} />
-                  <span>{n}</span>
-                </label>
-              ))}
-            </div>
-            <div class="muted" style="font-size:12px;margin-top:4px">
-              1 = not acceptable, 3 = fine, 5 = excellent
-            </div>
-          </fieldset>
+          {custom ? (
+            otherQs.map((x) => <QuestionField q={x} a={answers.get(x.id)} locked={locked} />)
+          ) : (
+            <fieldset style="border:0;padding:0;margin:0" disabled={locked}>
+              <legend style="margin-bottom:6px">Taste rating</legend>
+              <div class="stars">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <label>
+                    <input type="radio" name="taste" value={String(n)} checked={q?.taste_rating === n} />
+                    <span>{n}</span>
+                  </label>
+                ))}
+              </div>
+              <div class="muted" style="font-size:12px;margin-top:4px">
+                1 = not acceptable, 3 = fine, 5 = excellent
+              </div>
+            </fieldset>
+          )}
           {locked ? (
             <div style="display:flex;gap:10px;align-items:center">
               <span class="muted">
@@ -728,7 +838,7 @@ managerRoutes.get('/qc/:mo{[0-9]+}', async (c) => {
                 Save for later
               </button>
               <span class="muted" style="font-size:12px;align-self:center">
-                Approving needs all three photos, the batch code and a taste rating. Add a comment below when rejecting.
+                Approving needs the batch code and {custom ? 'every required question' : 'all three photos and a taste rating'}. Add a comment below when rejecting.
               </span>
             </div>
           )}
@@ -740,7 +850,7 @@ managerRoutes.get('/qc/:mo{[0-9]+}', async (c) => {
           __html: `(()=>{const f=document.getElementById('qcform');if(!f)return;let busy=0;
 f.querySelectorAll('input[type=file]').forEach(inp=>inp.addEventListener('change',async()=>{const file=inp.files&&inp.files[0];if(!file)return;busy++;
 try{const bmp=await createImageBitmap(file,{imageOrientation:'from-image'});const s=Math.min(1,1200/Math.max(bmp.width,bmp.height));const cv=document.createElement('canvas');cv.width=Math.round(bmp.width*s);cv.height=Math.round(bmp.height*s);cv.getContext('2d').drawImage(bmp,0,0,cv.width,cv.height);
-const url=cv.toDataURL('image/jpeg',0.8);f.querySelector('input[name=photo_'+inp.dataset.kind+']').value=url;const old=f.querySelector('[data-prev='+inp.dataset.kind+']');const img=document.createElement('img');img.src=url;img.dataset.prev=inp.dataset.kind;img.alt='';old.replaceWith(img);}
+const url=cv.toDataURL('image/jpeg',0.8);f.querySelector('input[name="photo_'+inp.dataset.kind+'"]').value=url;const old=f.querySelector('[data-prev="'+inp.dataset.kind+'"]');const img=document.createElement('img');img.src=url;img.dataset.prev=inp.dataset.kind;img.alt='';old.replaceWith(img);}
 catch(e){alert('That photo could not be read. Try again.');}finally{busy--;}}));
 f.addEventListener('submit',e=>{if(busy){e.preventDefault();alert('Still preparing the photo, one moment.');}});})();`,
         }}
@@ -748,6 +858,8 @@ f.addEventListener('submit',e=>{if(busy){e.preventDefault();alert('Still prepari
     </Page>,
   );
 });
+
+const DATA_URL = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/;
 
 managerRoutes.post('/qc/:mo{[0-9]+}', async (c) => {
   const user = c.get('user')!;
@@ -764,79 +876,125 @@ managerRoutes.post('/qc/:mo{[0-9]+}', async (c) => {
     return c.redirect(withMsg(back, 'Unlocked. Make your changes, then approve or reject again.'));
   }
   if (q && q.result !== 'draft') return c.redirect(withMsg(back, 'This check is locked. Press Edit to unlock it first.', false));
-  const orderNo = String(f['order_no'] ?? '').slice(0, 80) || null;
-  const product = String(f['product'] ?? '').slice(0, 200) || null;
+  const ctx = await qcContext(c.env, moId, q);
+  const orderNo = ctx.orderNo ?? (String(f['order_no'] ?? '').slice(0, 80) || null);
+  const product = ctx.product ?? (String(f['product'] ?? '').slice(0, 200) || null);
   if (!q) {
     await db.prepare('INSERT INTO qc_checks (katana_mo_id, order_no, product_name) VALUES (?, ?, ?)').bind(moId, orderNo, product).run();
     q = (await db.prepare('SELECT * FROM qc_checks WHERE katana_mo_id = ?').bind(moId).first<QC>())!;
     await audit(db, user.id, 'qc_check', q.id, 'create', { mo: moId, order_no: orderNo });
   }
+  if (ctx.itemId && !q.item_id) await db.prepare('UPDATE qc_checks SET item_id = ? WHERE id = ?').bind(ctx.itemId, q.id).run().catch(() => undefined);
   // Batch code, use-by and quantity made.
   const batch = String(f['batch'] ?? '').trim().slice(0, 40) || null;
   const expiry = /^\d{4}-\d{2}-\d{2}$/.test(String(f['expiry'] ?? '')) ? String(f['expiry']) : null;
   const madeN = Number(String(f['made'] ?? '').trim() || NaN);
   const made = Number.isFinite(madeN) && madeN >= 0 ? madeN : null;
   const productName = q.product_name ?? product;
+  const custom = ctx.questions.length > 0;
 
   // Photos arrive as data URLs already shrunk in the browser. Cap each at ~1.5 MB.
   // With Google Drive connected they go to the Drive folder, named by batch code; otherwise they stay in the database.
-  const added: string[] = [];
   let driveNote = '';
-  for (const p of PHOTO_KINDS) {
-    const v = String(f[`photo_${p.kind}`] ?? '');
-    const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(v);
-    if (!m) continue;
-    if (m[2].length > 2_000_000) return c.redirect(withMsg(back, `${p.label} is too large. Try again.`, false));
-    const name = photoName(batch, q.order_no ?? orderNo, productName, p.kind);
-    let fileId: string | null = null;
+  const toDrive = async (name: string, mime: string, b64: string) => {
     try {
-      fileId = await uploadPhoto(c.env, name, m[1], Uint8Array.from(atob(m[2]), (ch) => ch.charCodeAt(0)));
+      return await uploadPhoto(c.env, name, mime, Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0)));
     } catch (e) {
       driveNote = ` (${(e as Error).message} The photo was kept in the app instead.)`;
+      return null;
     }
-    await db
-      .prepare('INSERT INTO qc_photos (qc_id, kind, mime, data_b64, uploaded_by, drive_file_id, file_name) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(q.id, p.kind, m[1], fileId ? '' : m[2], user.id, fileId, name)
-      .run();
-    added.push(p.kind);
+  };
+  const changed: Record<string, unknown> = {};
+  let rating = q.taste_rating;
+  let need: string[] = [];
+  if (custom) {
+    const prev = await latestAnswers(db, q.id);
+    for (const x of ctx.questions) {
+      if (x.type === 'photo') {
+        const m = DATA_URL.exec(String(f[`photo_${x.id}`] ?? ''));
+        if (m) {
+          if (m[2].length > 2_000_000) return c.redirect(withMsg(back, `${x.label} is too large. Try again.`, false));
+          const name = photoName(batch, q.order_no ?? orderNo, productName, x.label);
+          const fileId = await toDrive(name, m[1], m[2]);
+          await db
+            .prepare('INSERT INTO qc_answers (qc_id, question_id, mime, photo_b64, drive_file_id, file_name, answered_by) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .bind(q.id, x.id, m[1], fileId ? null : m[2], fileId, name, user.id)
+            .run();
+          changed[x.label] = 'photo';
+        } else if (x.required && !prev.get(x.id)?.has_photo) need.push(x.label);
+        continue;
+      }
+      const v = String(f[`q_${x.id}`] ?? '').trim().slice(0, 2000);
+      const before = prev.get(x.id)?.value ?? '';
+      if (v !== before && (v || before)) {
+        await db.prepare('INSERT INTO qc_answers (qc_id, question_id, value, answered_by) VALUES (?, ?, ?, ?)').bind(q.id, x.id, v || null, user.id).run();
+        changed[x.label] = v;
+      }
+      if (x.required && !v) need.push(x.label);
+      if (x.type === 'rating' && v && rating == null) rating = Number(v); // first rating shows in the QC list
+    }
+    const firstRating = ctx.questions.find((x) => x.type === 'rating');
+    if (firstRating) {
+      const v = Number(String(f[`q_${firstRating.id}`] ?? ''));
+      rating = v >= 1 && v <= 5 ? v : rating;
+    }
+  } else {
+    for (const p of PHOTO_KINDS) {
+      const m = DATA_URL.exec(String(f[`photo_${p.kind}`] ?? ''));
+      if (!m) continue;
+      if (m[2].length > 2_000_000) return c.redirect(withMsg(back, `${p.label} is too large. Try again.`, false));
+      const name = photoName(batch, q.order_no ?? orderNo, productName, p.kind);
+      const fileId = await toDrive(name, m[1], m[2]);
+      await db
+        .prepare('INSERT INTO qc_photos (qc_id, kind, mime, data_b64, uploaded_by, drive_file_id, file_name) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(q.id, p.kind, m[1], fileId ? '' : m[2], user.id, fileId, name)
+        .run();
+      changed[p.label] = 'photo';
+    }
+    const taste = Number(f['taste']);
+    rating = taste >= 1 && taste <= 5 ? Math.round(taste) : q.taste_rating;
+    const kinds = new Set((await db.prepare('SELECT DISTINCT kind FROM qc_photos WHERE qc_id = ?').bind(q.id).all<{ kind: string }>()).results.map((r) => r.kind));
+    need = [...PHOTO_KINDS.filter((p) => !kinds.has(p.kind)).map((p) => p.label.toLowerCase()), ...(rating ? [] : ['a taste rating'])];
   }
   // Batch code changed: rename the photos already in Drive so the names keep matching.
   if (batch && batch !== q.batch_code) {
-    const onDrive = (await db.prepare('SELECT id, kind, drive_file_id FROM qc_photos WHERE qc_id = ? AND drive_file_id IS NOT NULL').bind(q.id).all<{ id: number; kind: string; drive_file_id: string }>()).results;
+    const onDrive = [
+      ...(await db.prepare('SELECT id, kind AS label, drive_file_id, 0 AS ans FROM qc_photos WHERE qc_id = ? AND drive_file_id IS NOT NULL').bind(q.id).all<{ id: number; label: string; drive_file_id: string; ans: number }>()).results,
+      ...(
+        await db
+          .prepare('SELECT a.id, k.label, a.drive_file_id, 1 AS ans FROM qc_answers a JOIN item_qc_questions k ON k.id = a.question_id WHERE a.qc_id = ? AND a.drive_file_id IS NOT NULL')
+          .bind(q.id)
+          .all<{ id: number; label: string; drive_file_id: string; ans: number }>()
+          .catch(() => ({ results: [] as { id: number; label: string; drive_file_id: string; ans: number }[] }))
+      ).results,
+    ];
     for (const ph of onDrive) {
-      const name = photoName(batch, q.order_no ?? orderNo, productName, ph.kind);
+      const name = photoName(batch, q.order_no ?? orderNo, productName, ph.label);
       await renamePhoto(c.env, ph.drive_file_id, name).catch(() => undefined);
-      await db.prepare('UPDATE qc_photos SET file_name = ? WHERE id = ?').bind(name, ph.id).run();
+      await db.prepare(`UPDATE ${ph.ans ? 'qc_answers' : 'qc_photos'} SET file_name = ? WHERE id = ?`).bind(name, ph.id).run();
     }
   }
-  const taste = Number(f['taste']);
-  const rating = taste >= 1 && taste <= 5 ? Math.round(taste) : q.taste_rating;
   await db.prepare('UPDATE qc_checks SET taste_rating = ?, batch_code = ?, expiry_date = ?, made_qty = ? WHERE id = ?').bind(rating, batch, expiry, made, q.id).run();
-  if (added.length || rating !== q.taste_rating || batch !== q.batch_code || expiry !== q.expiry_date || made !== q.made_qty)
-    await audit(db, user.id, 'qc_check', q.id, 'update', { photos: added, taste_rating: rating, batch_code: batch, expiry_date: expiry, made_qty: made });
+  if (Object.keys(changed).length || rating !== q.taste_rating || batch !== q.batch_code || expiry !== q.expiry_date || made !== q.made_qty)
+    await audit(db, user.id, 'qc_check', q.id, 'update', { answers: changed, taste_rating: rating, batch_code: batch, expiry_date: expiry, made_qty: made });
 
   if (action === 'approve' || action === 'reject') {
-    const kinds = new Set((await db.prepare('SELECT DISTINCT kind FROM qc_photos WHERE qc_id = ?').bind(q.id).all<{ kind: string }>()).results.map((r) => r.kind));
-    const missing = PHOTO_KINDS.filter((p) => !kinds.has(p.kind)).map((p) => p.label.toLowerCase());
-    const need = [...missing, ...(batch ? [] : ['the batch code']), ...(rating ? [] : ['a taste rating'])];
+    if (!batch) need.unshift('the batch code');
     if (action === 'approve' && need.length) return c.redirect(withMsg(back, `Saved, but not approved yet. Still needed: ${need.join(', ')}.${driveNote}`, false));
     const result = action === 'approve' ? 'approved' : 'rejected';
     let closedMsg = '';
-    if (result === 'approved') {
-      const pend = (await pendingQc(db)).find((p) => p.katana_mo_id === moId);
-      if (pend) {
-        let saved: Record<string, unknown> = {};
-        try {
-          saved = JSON.parse(pend.form_json) as Record<string, unknown>;
-        } catch {
-          /* nothing saved */
-        }
-        const r = await closeMakeOrder(c.env, user, moId, { ...saved, made: made != null ? String(made) : '', batch: batch ?? '', expiry: expiry ?? '' });
-        await audit(db, user.id, 'qc_check', q.id, 'close_in_katana', { mo: moId, ok: r.ok, message: r.message });
-        if (!r.ok) return c.redirect(withMsg(back, `Saved, but not approved: ${r.message}`, false));
-        await dropKatanaCache(db, 'mgr_done_mos');
-        closedMsg = ` ${r.message}`;
+    if (result === 'approved' && ctx.pend) {
+      let saved: Record<string, unknown> = {};
+      try {
+        saved = JSON.parse(ctx.pend.form_json) as Record<string, unknown>;
+      } catch {
+        /* nothing saved */
       }
+      const r = await closeMakeOrder(c.env, user, moId, { ...saved, made: made != null ? String(made) : '', batch: batch ?? '', expiry: expiry ?? '' });
+      await audit(db, user.id, 'qc_check', q.id, 'close_in_katana', { mo: moId, ok: r.ok, message: r.message });
+      if (!r.ok) return c.redirect(withMsg(back, `Saved, but not approved: ${r.message}`, false));
+      await dropKatanaCache(db, 'mgr_done_mos');
+      closedMsg = ` ${r.message}`;
     }
     await db.prepare('UPDATE qc_checks SET result = ?, checked_by = ?, checked_at = ? WHERE id = ?').bind(result, user.id, new Date().toISOString(), q.id).run();
     await audit(db, user.id, 'qc_check', q.id, result, { mo: moId, taste_rating: rating });
@@ -845,17 +1003,23 @@ managerRoutes.post('/qc/:mo{[0-9]+}', async (c) => {
   return c.redirect(withMsg(back, `Saved.${driveNote}`, !driveNote));
 });
 
-managerRoutes.get('/qc/photo/:id{[0-9]+}', async (c) => {
-  const p = await c.env.DB.prepare('SELECT mime, data_b64, drive_file_id FROM qc_photos WHERE id = ?').bind(Number(c.req.param('id'))).first<{ mime: string; data_b64: string; drive_file_id: string | null }>();
+async function servePhoto(c: { env: AppEnv['Bindings']; body: (d: ArrayBuffer | Uint8Array, s: 200, h: Record<string, string>) => Response; text: (t: string, s: 502) => Response; notFound: () => Response | Promise<Response> }, p: { mime: string | null; b64: string | null; drive: string | null } | null) {
   if (!p) return c.notFound();
-  if (p.drive_file_id) {
-    const res = await fetchPhoto(c.env, p.drive_file_id).catch(() => null);
+  const mime = p.mime ?? 'image/jpeg';
+  if (p.drive) {
+    const res = await fetchPhoto(c.env, p.drive).catch(() => null);
     if (!res) return c.text('This photo is in Google Drive, but Drive could not be reached.', 502);
-    return c.body(await res.arrayBuffer(), 200, { 'Content-Type': p.mime, 'Cache-Control': 'private, max-age=86400' });
+    return c.body(await res.arrayBuffer(), 200, { 'Content-Type': mime, 'Cache-Control': 'private, max-age=86400' });
   }
-  const bin = Uint8Array.from(atob(p.data_b64), (ch) => ch.charCodeAt(0));
-  return c.body(bin, 200, { 'Content-Type': p.mime, 'Cache-Control': 'private, max-age=86400' });
-});
+  return c.body(Uint8Array.from(atob(p.b64 ?? ''), (ch) => ch.charCodeAt(0)), 200, { 'Content-Type': mime, 'Cache-Control': 'private, max-age=86400' });
+}
+
+managerRoutes.get('/qc/photo/:id{[0-9]+}', async (c) =>
+  servePhoto(c as never, await c.env.DB.prepare('SELECT mime, data_b64 AS b64, drive_file_id AS drive FROM qc_photos WHERE id = ?').bind(Number(c.req.param('id'))).first<{ mime: string; b64: string; drive: string | null }>()),
+);
+managerRoutes.get('/qc/answer-photo/:id{[0-9]+}', async (c) =>
+  servePhoto(c as never, await c.env.DB.prepare('SELECT mime, photo_b64 AS b64, drive_file_id AS drive FROM qc_answers WHERE id = ?').bind(Number(c.req.param('id'))).first<{ mime: string; b64: string | null; drive: string | null }>()),
+);
 
 // ---------- Tasks for managers ----------
 
@@ -931,7 +1095,19 @@ managerRoutes.get('/tasks', async (c) => {
                     <td>{t.by}</td>
                     <td style="text-align:right">
                       {t.status === 'open' && (
-                        <form method="post" action={`/manager/task/${t.id}/done`}>
+                        <form method="post" action={`/manager/task/${t.id}/reassign`} style="display:inline-flex;gap:4px;margin-right:6px">
+                          <input type="hidden" name="back" value={`/manager/tasks?v=${view}`} />
+                          <select name="assigned_to" aria-label={`Pass "${t.title}" to`} style="height:28px;font-size:12.5px" onchange="this.form.submit()">
+                            {people.map((p) => (
+                              <option value={String(p.id)} selected={p.id === t.assigned_to}>
+                                {p.id === t.assigned_to ? `For ${p.name}` : `Pass to ${p.name}`}
+                              </option>
+                            ))}
+                          </select>
+                        </form>
+                      )}
+                      {t.status === 'open' && (
+                        <form method="post" action={`/manager/task/${t.id}/done`} style="display:inline">
                           <input type="hidden" name="back" value={`/manager/tasks?v=${view}`} />
                           <button class="btn small ghost" type="submit">
                             Mark done
@@ -1034,6 +1210,21 @@ managerRoutes.get('/task/:id{[0-9]+}', async (c) => {
             )}
           </dl>
           {t.details && <p style="white-space:pre-wrap;margin-top:14px">{t.details}</p>}
+          {t.status === 'open' && (
+            <form method="post" action={`/manager/task/${id}/reassign`} style="margin-top:14px;display:flex;gap:8px;align-items:center">
+              <span class="muted">Pass it to</span>
+              <select name="assigned_to" aria-label="Pass it to">
+                {(await office(c.env.DB)).results.map((p) => (
+                  <option value={String(p.id)} selected={p.id === t.assigned_to}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <button class="btn small ghost" type="submit">
+                Reassign
+              </button>
+            </form>
+          )}
           <form method="post" action={`/manager/task/${id}/${t.status === 'open' ? 'done' : 'reopen'}`} style="margin-top:14px">
             <input type="hidden" name="back" value={back} />
             <button class={`btn${t.status === 'open' ? '' : ' ghost'}`} type="submit">
@@ -1045,6 +1236,23 @@ managerRoutes.get('/task/:id{[0-9]+}', async (c) => {
       <Comments entity="task" id={id} back={back} list={await loadComments(c.env.DB, 'task', id)} />
     </Page>,
   );
+});
+
+managerRoutes.post('/task/:id{[0-9]+}/reassign', async (c) => {
+  const user = c.get('user')!;
+  const id = Number(c.req.param('id'));
+  const f = await c.req.parseBody();
+  const backRaw = String(f['back'] ?? '');
+  const back = backRaw.startsWith('/manager/') ? backRaw : `/manager/task/${id}`;
+  const t = await c.env.DB.prepare("SELECT t.assigned_to, u.name FROM mgr_tasks t JOIN users u ON u.id = t.assigned_to WHERE t.id = ? AND t.status = 'open'").bind(id).first<{ assigned_to: number; name: string }>();
+  if (!t) return c.redirect(withMsg(back, 'That task is closed or gone.', false));
+  const person = (await office(c.env.DB)).results.find((p) => p.id === Number(f['assigned_to']));
+  if (!person) return c.redirect(withMsg(back, 'Pick who to pass it to.', false));
+  if (person.id === t.assigned_to) return c.redirect(back);
+  await c.env.DB.prepare('UPDATE mgr_tasks SET assigned_to = ? WHERE id = ?').bind(person.id, id).run();
+  await c.env.DB.prepare('INSERT INTO mgr_comments (entity, entity_id, user_id, body) VALUES (?, ?, ?, ?)').bind('task', id, user.id, `Passed from ${t.name} to ${person.name}.`).run();
+  await audit(c.env.DB, user.id, 'mgr_task', id, 'reassign', { from: t.name, to: person.name });
+  return c.redirect(withMsg(back, `Passed to ${person.name}.`));
 });
 
 managerRoutes.post('/task/:id{[0-9]+}/:act{done|reopen}', async (c) => {
