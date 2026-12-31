@@ -48,8 +48,9 @@ export const favouriteRoutes = (jumpSources: JumpSource[]) => {
 
   r.get('/jump', async (c) => {
     const q = (c.req.query('q') ?? '').trim().toLowerCase().slice(0, 60);
-    const admin = c.get('user')!.role === 'admin';
-    const pages = JUMP_PAGES.filter((p) => (admin || !p.adminOnly) && (!q || p.label.toLowerCase().includes(q))).map((p) => ({
+    const role = c.get('user')!.role;
+    const admin = role === 'admin';
+    const pages = JUMP_PAGES.filter((p) => (admin || !p.adminOnly) && (!p.roles || p.roles.includes(role)) && (!q || p.label.toLowerCase().includes(q))).map((p) => ({
       label: p.label,
       href: p.href,
       hint: 'Page',

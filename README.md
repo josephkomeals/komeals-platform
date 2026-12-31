@@ -70,6 +70,19 @@ test site and live.
    ```
 Until both secrets are set, the name + PIN screen works on any device, so the first admin can log in.
 
+## Sales dashboard (Xero and Katana)
+
+`/sales` is the monthly sales dashboard (admins and managers; only admins change budgets).
+It reads Xero and Katana read-only and keeps a short copy of the figures in `sales_cache`.
+
+- **Xero:** create a Web app at developer.xero.com with redirect URI
+  `https://<address>/sales/xero/callback` (test and live), then add the secrets
+  `XERO_CLIENT_ID` and `XERO_CLIENT_SECRET`, and click Connect Xero on `/sales/xero`.
+  Scopes: `accounting.invoices.read accounting.reports.profitandloss.read` (plus `offline_access`).
+- **Katana:** the `KATANA_API_KEY` secret (Katana → Settings → API), shared with the production pages.
+
+Budget figures live only in the database, never in this repository.
+
 ## Login and security notes
 
 - **Office / anywhere:** Sign in with Google. Only verified @komeals.com accounts whose email is

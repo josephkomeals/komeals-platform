@@ -9,6 +9,7 @@ import { loginRoutes } from './shared/login';
 import { settingsRoutes } from './shared/settings';
 import { favouriteRoutes, loadNav } from './shared/favourites';
 import type { AppEnv } from './shared/types';
+import { SalesHomeCard, salesRoutes } from './modules/sales/routes';
 
 const app = new Hono<AppEnv>();
 
@@ -31,24 +32,19 @@ app.use('*', requireLogin);
 app.use('*', loadNav([]));
 app.route('/', favouriteRoutes([]));
 
-app.get('/', (c) =>
+app.get('/', async (c) =>
   c.html(
     <Shell title="Home" path="/" user={c.get('user')!} env={c.env.APP_ENV} nav={c.get('nav')}>
       <div>
         <h1>Welcome, {c.get('user')!.name.split(' ')[0]}</h1>
         <p class="sub">KoMeals Platform. Modules are switched on here as they are built.</p>
       </div>
+      {await SalesHomeCard({ c })}
       <div class="tiles">
         <div class="card tile">
           <div class="k">Planner</div>
           <div class="v" style="font-size:16px">
             <span class="pill orange">Moving in next</span>
-          </div>
-        </div>
-        <div class="card tile">
-          <div class="k">Sales dashboard</div>
-          <div class="v" style="font-size:16px">
-            <span class="pill orange">After the Planner</span>
           </div>
         </div>
         <div class="card tile">
@@ -63,5 +59,6 @@ app.get('/', (c) =>
 );
 
 app.route('/settings', settingsRoutes);
+app.route('/sales', salesRoutes);
 
 export default app;

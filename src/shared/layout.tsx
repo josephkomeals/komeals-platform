@@ -106,7 +106,7 @@ export function Doc(props: { title: string; children: Child }) {
 }
 
 type Icon = keyof typeof ICONS;
-type NavItem = { href: string; label: string; icon?: Icon; soon?: boolean; adminOnly?: boolean; children?: NavItem[] };
+type NavItem = { href: string; label: string; icon?: Icon; soon?: boolean; adminOnly?: boolean; roles?: User['role'][]; children?: NavItem[] };
 export type NavData = { favourites: { href: string; label: string }[]; badges: Record<string, { n: number; red?: boolean }> };
 
 const ICONS = {
@@ -148,7 +148,7 @@ const MAIN: NavItem[] = [
   },
   { href: '/production', label: 'Production', icon: 'production', soon: true },
   { href: '/planner', label: 'Planner', icon: 'planner', soon: true },
-  { href: '/sales', label: 'Sales', icon: 'sales', soon: true },
+  { href: '/sales', label: 'Sales', icon: 'sales', roles: ['admin', 'manager'] },
   { href: '/purchases', label: 'Purchases', icon: 'purchases', soon: true },
   { href: '/reports', label: 'Reports', icon: 'reports', soon: true },
 ];
@@ -166,7 +166,7 @@ const SETTINGS: NavItem[] = [
 /** Pages Ctrl K can jump to, besides records. */
 export const JUMP_PAGES = [...MAIN, ...MAIN.flatMap((i) => i.children ?? []), ...TEAM, ...SETTINGS]
   .filter((i) => !i.soon && !i.children)
-  .map((i) => ({ label: i.label, href: i.href, adminOnly: !!i.adminOnly }));
+  .map((i) => ({ label: i.label, href: i.href, adminOnly: !!i.adminOnly, roles: i.roles }));
 
 function Link(props: { item: NavItem; path: string; sub?: boolean; nav?: NavData }) {
   const i = props.item;
@@ -194,7 +194,7 @@ function Nav(props: { items: NavItem[]; path: string; user: User; nav?: NavData 
   return (
     <>
       {props.items
-        .filter((i) => !i.adminOnly || props.user.role === 'admin')
+        .filter((i) => (!i.adminOnly || props.user.role === 'admin') && (!i.roles || i.roles.includes(props.user.role)))
         .map((i) => (
           <>
             <Link item={i} path={props.path} nav={props.nav} />
