@@ -12,7 +12,7 @@ import type { AppEnv, User } from '../shared/types';
 import { withMsg } from '../modules/production/common';
 import { audit } from '../shared/auth';
 import { cachedKatana, dropKatanaCache, katanaGet } from '../modules/production/katana';
-import { batchesInStock, batchTracked, notAvailable, NOT_AVAILABLE_MSG } from './batches';
+import { batchesInStock, batchTracked, kroundBase, notAvailable, NOT_AVAILABLE_MSG, todayBatchCode, variantUoms } from './batches';
 
 const BASE = 'https://api.katanamrp.com/v1';
 
@@ -328,52 +328,83 @@ stepRoutes.post('/step/:id{[0-9]+}/done', async (c) => {
 stepRoutes.post('/step/:id{[0-9]+}/close', async (c) => {
   const s = await setup(c);
   if (typeof s === 'string') return c.redirect(s);
-  const { user, key, db, rowId, back, form } = s;
+  const r = await closeImpl(s.db, s.key, s.user, Number(s.rowId), s.form, 'kitchen');
+  return c.redirect(withMsg(r.to === 'list' ? '/op' : s.back, r.message, r.ok));
+});
+
+export type CloseResult = { ok: boolean; message: string; to: 'list' | 'back'; sentToQc?: boolean };
+
+/** For the managers app's QC: close a final dish's order in Katana with QC's made / batch / expiry on top of
+ *  what the operator saved (op_pending_close.form_json). Same checks and writes as the Kitchen close. */
+export async function closeMakeOrder(env: { DB: D1Database; KATANA_API_KEY?: string }, user: User, moId: number, form: Record<string, unknown>): Promise<CloseResult> {
+  const key = env.KATANA_API_KEY;
+  if (!key) return { ok: false, message: 'This app can’t reach Katana yet.', to: 'back' };
+  let rowId: number | null = null;
+  try {
+    rowId = (await env.DB.prepare('SELECT row_id FROM op_pending_close WHERE katana_mo_id = ?').bind(moId).first<{ row_id: number }>())?.row_id ?? null;
+  } catch {
+    /* update 0024 not applied */
+  }
+  if (!rowId) {
+    const rows = (await katanaGet<StepRow>(key, `/manufacturing_order_operation_rows?manufacturing_order_id=${moId}&limit=100`)).data;
+    const open = rows.filter((r) => r.status !== 'COMPLETED');
+    rowId = (open.length === 1 ? open[0] : rows[rows.length - 1])?.id ?? null;
+  }
+  if (!rowId) return { ok: false, message: 'This order has no steps in Katana.', to: 'back' };
+  return closeImpl(env.DB, key, user, rowId, form, 'qc');
+}
+
+async function closeImpl(db: D1Database, key: string, user: User, rowId: number, form: Record<string, unknown>, via: 'kitchen' | 'qc'): Promise<CloseResult> {
+  const fail = (message: string): CloseResult => ({ ok: false, message, to: 'back' });
   try {
     const me = operatorFor(await operatorsCached(db, key), user.name);
     const row = await readRow(key, rowId);
-    if (!row) return c.redirect(withMsg(back, 'That job no longer exists in Katana.', false));
+    if (!row) return fail('That job no longer exists in Katana.');
     const moId = row.manufacturing_order_id;
     const all = (await katanaGet<StepRow>(key, `/manufacturing_order_operation_rows?manufacturing_order_id=${moId}&limit=100`)).data;
     const open = all.filter((r) => r.id !== row.id && r.status !== 'COMPLETED');
-    if (open.length) return c.redirect(withMsg(back, `Finish ${open.map((r) => r.operation_name ?? 'the other jobs').join(', ')} first.`, false));
+    if (open.length) return fail(`Finish ${open.map((r) => r.operation_name ?? 'the other jobs').join(', ')} first.`);
     const moRes = await fetch(`${BASE}/manufacturing_orders/${moId}`, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } });
     if (!moRes.ok) throw new Error(`Katana answered ${moRes.status}.`);
-    const mo = (await moRes.json()) as { status: string; order_no: string; variant_id: number; planned_quantity: number | string; location_id?: number; additional_info?: string | null };
-    if (mo.status === 'DONE') return c.redirect(withMsg(back, `${mo.order_no} is already done.`));
+    const mo = (await moRes.json()) as { status: string; order_no: string; variant_id: number; planned_quantity: number | string; location_id?: number; additional_info?: string | null; is_linked_to_sales_order?: boolean };
+    if (mo.status === 'DONE') return fail(`${mo.order_no} is already done.`);
     const times = (await stepTimesForMo(db, moId)) ?? [];
-    if (!canFinish(user, row, me, times)) return c.redirect(withMsg(back, 'Only the person working on this job, or the office, can finish it.', false));
+    if (!canFinish(user, row, me, times)) return fail('Only the person working on this job, or the office, can finish it.');
 
     // Checks before anything is written: every ingredient in stock, and a batch for every batch-tracked one.
     type RRow = { id: number; variant_id: number; planned_quantity_per_unit: number | string; total_actual_quantity: number | string | null; ingredient_availability?: string | null };
     const recipe = (await katanaGet<RRow>(key, `/manufacturing_order_recipe_rows?manufacturing_order_id=${moId}&limit=250`)).data;
-    if (recipe.some((r) => notAvailable(r.ingredient_availability))) return c.redirect(withMsg(back, NOT_AVAILABLE_MSG, false));
+    if (recipe.some((r) => notAvailable(r.ingredient_availability))) return fail(NOT_AVAILABLE_MSG);
     const tracked = await batchTracked(key, [mo.variant_id, ...recipe.map((r) => r.variant_id)]);
     // Quantities: how much was made, and what each ingredient really used. Missing ingredient amounts follow
     // the made quantity (e.g. 80 of 100 kg made → 80% of each ingredient).
     const planned = Number(mo.planned_quantity) || 0;
     const madeRaw = String(form['made'] ?? '').trim();
     const made = madeRaw === '' ? planned : Number(madeRaw);
-    if (!(made > 0) || made > planned * 20) return c.redirect(withMsg(back, 'Enter how much was made (more than 0).', false));
+    if (!(made > 0) || made > planned * 20) return fail('Enter how much was made (more than 0).');
     const current = (r: RRow) => (r.total_actual_quantity != null ? Number(r.total_actual_quantity) : (Number(r.planned_quantity_per_unit) || 0) * planned);
+    const uoms = via === 'qc' ? await variantUoms(key, recipe.map((r) => r.variant_id)) : new Map<number, string>();
     const amounts = new Map<number, number>();
     for (const r of recipe) {
       const typed = String(form[`ia_${r.id}`] ?? '').trim();
       const v = typed !== '' ? Number(typed) : planned > 0 ? current(r) * (made / planned) : current(r);
-      if (!(v >= 0) || !Number.isFinite(v)) return c.redirect(withMsg(back, 'One of the ingredient amounts isn’t a number.', false));
-      amounts.set(r.id, Math.round(v * 100000) / 100000);
+      if (!(v >= 0) || !Number.isFinite(v)) return fail('One of the ingredient amounts isn’t a number.');
+      amounts.set(r.id, typed === '' && via === 'qc' ? kroundBase(v, uoms.get(r.variant_id)) : Math.round(v * 100000) / 100000);
     }
     const ingBatches: { row: RRow; batchId: number; qty: number }[] = [];
     for (const r of recipe.filter((x) => tracked.has(x.variant_id) && (amounts.get(x.id) ?? 0) > 0)) {
       const picked = Number(form[`ib_${r.id}`]);
-      if (!picked) return c.redirect(withMsg(back, 'Pick the batch used for every batch-tracked ingredient (the orange boxes).', false));
+      if (!picked) return fail('Pick the batch used for every batch-tracked ingredient (the orange boxes).');
       const inStock = await batchesInStock(key, r.variant_id, mo.location_id);
-      if (!inStock.some((b) => b.batch_id === picked)) return c.redirect(withMsg(back, 'One of the picked batches has no stock left in Katana. Pick again.', false));
+      if (!inStock.some((b) => b.batch_id === picked)) return fail('One of the picked batches has no stock left in Katana. Pick again.');
       ingBatches.push({ row: r, batchId: picked, qty: amounts.get(r.id)! });
     }
+    // Final dishes (linked to a sales order) are closed by a manager's QC: save what the operator entered and stop here.
+    if (via === 'kitchen' && mo.is_linked_to_sales_order) return await sendToQc(db, key, user, me, row, mo.order_no, form);
+
     const outTracked = tracked.has(mo.variant_id);
-    const batchCode = String(form['batch'] ?? '').trim().slice(0, 40);
-    if (outTracked && !batchCode) return c.redirect(withMsg(back, 'Enter the batch code for what you made.', false));
+    const batchCode = String(form['batch'] ?? '').trim().slice(0, 40) || (via === 'qc' ? todayBatchCode() : '');
+    if (outTracked && !batchCode) return fail('Enter the batch code for what you made.');
     const expiry = /^\d{4}-\d{2}-\d{2}$/.test(String(form['expiry'] ?? '')) ? String(form['expiry']) : null;
 
     // Ingredients: real amounts (only where they differ) and the batch each batch-tracked one came from.
@@ -419,7 +450,7 @@ stepRoutes.post('/step/:id{[0-9]+}/close', async (c) => {
     const who = me?.operator_name ?? user.name;
     const stamp = new Date().toLocaleString('en-GB', { timeZone: 'Europe/London', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
     const stepNames = [...new Set(times.map((t) => `${t.operation_name ?? 'Job'}: ${t.operator_name}`))];
-    const note = `${stamp} - Done as recipe by ${who} on the Kitchen app (${made} made${outTracked ? `, batch ${batchCode}` : ''}${expiry ? `, use by ${expiry}` : ''}${stepNames.length ? `; ${stepNames.join(', ')}` : ''})`;
+    const note = `${stamp} - ${via === 'qc' ? `Approved in QC by ${user.name} (made by ${stepNames.length ? [...new Set(times.map((t) => t.operator_name))].join(', ') : 'the kitchen'}; ` : `Done as recipe by ${who} on the Kitchen app (`}${made} made${outTracked ? `, batch ${batchCode}` : ''}${expiry ? `, use by ${expiry}` : ''}${stepNames.length ? `; ${stepNames.join(', ')}` : ''})`;
     const moBody: Record<string, unknown> = { additional_info: mo.additional_info ? `${mo.additional_info}\n${note}` : note };
     if (Math.abs(made - planned) > 1e-9) moBody.actual_quantity = made;
     if (outBatchId) moBody.traceability = [{ batch_id: outBatchId, quantity: String(made) }];
@@ -429,7 +460,7 @@ stepRoutes.post('/step/:id{[0-9]+}/close', async (c) => {
     if (row.status !== 'COMPLETED') step = await finishStep(db, key, user, me, row, 'close');
     if (!step.ok) {
       await audit(db, user.id, 'katana_operation', row.id, 'done', { mo: moId, operation: row.operation_name, katana: step.body, verified: false });
-      return c.redirect(withMsg(back, 'The last job didn’t show as done in Katana, so the order wasn’t closed. Check again in a minute.', false));
+      return fail('The last job didn’t show as done in Katana, so the order wasn’t closed. Check again in a minute.');
     }
     const mid = (await (await fetch(`${BASE}/manufacturing_orders/${moId}`, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } })).json()) as { status: string };
     if (mid.status !== 'DONE') await katanaPatch(key, `/manufacturing_orders/${moId}`, { status: 'DONE' });
@@ -445,21 +476,65 @@ stepRoutes.post('/step/:id{[0-9]+}/close', async (c) => {
       batch: outTracked ? { code: batchCode, batch_id: outBatchId, expiry } : null,
       made: { planned, made },
       ingredient_amounts_changed: changedIng,
+      // true only when the operator typed amounts ("Used different amounts"); otherwise changes are just kitchen rounding or the Made scale
+      amounts_typed: String(form.amounts_typed ?? '') === '1',
       ingredient_batches: ingBatches.map((b) => ({ recipe_row: b.row.id, batch_id: b.batchId, qty: b.qty })),
       verified: ok,
       batch_verified: batchOk,
+      via,
     });
-    if (ok && !batchOk)
-      return c.redirect(withMsg('/op', `${mo.order_no} is done, but Katana put it in a different batch, not ${batchCode}. Please tell the office.`, false));
-    return c.redirect(
-      ok
-        ? withMsg(
-            '/op',
-            `${mo.order_no} is done${outTracked ? `, batch ${batchCode}` : ''}. Katana has added ${made} to stock and used the ingredients${changedIng.length ? ' with the amounts entered' : ' as the recipe says'}.`,
-          )
-        : withMsg(back, 'Katana accepted it but doesn’t show the order as done yet. Check again in a minute.', false),
-    );
+    if (ok && via === 'qc') {
+      try {
+        await db.prepare('UPDATE op_pending_close SET closed_at = ?, closed_by = ? WHERE katana_mo_id = ? AND closed_at IS NULL').bind(new Date().toISOString(), user.id, moId).run();
+      } catch {
+        /* update 0024 not applied */
+      }
+    }
+    if (ok && !batchOk) return { ok: false, to: 'list', message: `${mo.order_no} is done, but Katana put it in a different batch, not ${batchCode}. Please tell the office.` };
+    return ok
+      ? {
+          ok: true,
+          to: 'list',
+          message: `${mo.order_no} is done${outTracked ? `, batch ${batchCode}` : ''}. Katana has added ${made} to stock and used the ingredients${changedIng.length ? ' with the amounts entered' : ' as the recipe says'}.`,
+        }
+      : fail('Katana accepted it but doesn’t show the order as done yet. Check again in a minute.');
   } catch (e) {
-    return c.redirect(withMsg(back, `Couldn't close the order in Katana: ${(e as Error).message}`, false));
+    return fail(`Couldn't close the order in Katana: ${(e as Error).message}`);
   }
-});
+}
+
+/** Operator's "Done" on a final dish: stop the clock, pause the step in Katana (completing the last step can make
+ *  Katana finish the order on its own), and save their entries for QC. */
+async function sendToQc(db: D1Database, key: string, user: User, me: Operator | null, row: StepRow, orderNo: string, form: Record<string, unknown>): Promise<CloseResult> {
+  const typed = String(form.amounts_typed ?? '') === '1';
+  const keep: Record<string, string> = {};
+  for (const [k, v] of Object.entries(form)) {
+    if (typeof v !== 'string') continue;
+    if (/^ib_\d+$/.test(k) || (typed && /^ia_\d+$/.test(k))) keep[k] = v;
+  }
+  if (typed) keep.amounts_typed = '1';
+  // made / batch / use-by are QC's to enter, so the operator's (hidden) defaults aren't kept
+  try {
+    await db
+      .prepare(
+        `INSERT INTO op_pending_close (katana_mo_id, row_id, order_no, form_json, user_id, operator_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(katana_mo_id) DO UPDATE SET row_id = excluded.row_id, form_json = excluded.form_json, user_id = excluded.user_id, operator_name = excluded.operator_name, created_at = excluded.created_at, closed_at = NULL, closed_by = NULL`,
+      )
+      .bind(row.manufacturing_order_id, row.id, orderNo, JSON.stringify(keep), user.id, me?.operator_name ?? user.name, new Date().toISOString())
+      .run();
+  } catch {
+    return { ok: false, to: 'back', message: 'Apply the latest database update (Settings → Database) first.' };
+  }
+  await closeStretches(db, row.id, 'done');
+  let paused = true;
+  if (row.status === 'IN_PROGRESS') {
+    try {
+      await katanaPatch(key, `/manufacturing_order_operation_rows/${row.id}`, { status: 'PAUSED' });
+    } catch {
+      paused = false; // not worth stopping for: our clock is stopped and QC completes it
+    }
+  }
+  await dropKatanaCache(db, 'op_jobs');
+  await audit(db, user.id, 'katana_make_order', row.manufacturing_order_id, 'sent_to_qc', { order_no: orderNo, last_step: row.operation_name, row_id: row.id, form: keep, katana_paused: paused });
+  return { ok: true, to: 'list', sentToQc: true, message: `${orderNo} sent to QC. A manager will check it and close it in Katana.` };
+}

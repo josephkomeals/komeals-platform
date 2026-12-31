@@ -13,7 +13,7 @@ import { bestUnit, loadUnits, withSmallMetric, type Unit } from '../modules/prod
 import { dropFinished, operatorsCached, fmtDuration, PAUSE_REASONS, sameTimeRanks, stepRoutes, stepTimesForMo, workedSeconds, type StepTime } from './steps';
 import { KFlash, KShell, stepChip, Tick } from './ui';
 import { labelRoutes, LABELS } from './labels';
-import { batchesInStock, batchTracked, notAvailable, NOT_AVAILABLE_MSG, todayBatchCode, type BatchStock } from './batches';
+import { batchesInStock, batchTracked, notAvailable, NOT_AVAILABLE_MSG, todayBatchCode, kround, SMALL_UNITS, type BatchStock } from './batches';
 
 export const operatorRoutes = new Hono<AppEnv>();
 operatorRoutes.route('/', stepRoutes);
@@ -28,6 +28,7 @@ type MO = {
   production_deadline_date: string | null;
   additional_info: string | null;
   location_id?: number;
+  is_linked_to_sales_order?: boolean;
 };
 type RecipeRow = {
   id: number;
@@ -39,17 +40,6 @@ type RecipeRow = {
   traceability?: { batch_id: number | null }[];
 };
 
-/** Kitchen rounding (12/31): grams and millilitres to whole numbers (9.25 g → 9 g), other units to one decimal
- *  (2.08 kg → 2.1 kg), whole numbers from 100 up. Tiny amounts keep enough digits not to show 0. The same rule
- *  runs on the tablet (KROUND_JS), and the rounded amounts are what goes to Katana on closing. */
-const SMALL_UNITS = /^(g|gr|gram|grams|ml|millilitre|millilitres|milliliter|milliliters|cc)$/i;
-export function kround(n: number, unit: string | null | undefined) {
-  const a = Math.abs(n);
-  if (!(a > 0)) return 0;
-  const dp = SMALL_UNITS.test((unit ?? '').trim()) ? (a >= 1 ? 0 : 1) : a >= 100 ? 0 : a >= 0.1 ? 1 : 2;
-  const r = Math.round(n * 10 ** dp) / 10 ** dp;
-  return r === 0 ? Number(n.toPrecision(1)) : r;
-}
 const KROUND_JS = `const SMALL=${SMALL_UNITS.toString()};const kr=(n,u)=>{const a=Math.abs(n);if(!(a>0))return 0;const dp=SMALL.test(String(u||'').trim())?(a>=1?0:1):a>=100?0:a>=0.1?1:2;const r=Math.round(n*10**dp)/10**dp;return r===0?Number(n.toPrecision(1)):r};const krs=(n,u)=>kr(n,u).toLocaleString('en-GB',{maximumFractionDigits:2});`;
 
 const fmtAmt = (x: number) => {
@@ -339,6 +329,14 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
     );
   }
   const me = operatorFor(operators, user.name);
+  // Final dishes (linked to a sales order) are closed by a manager's QC in the managers app.
+  const finalDish = !!mo.is_linked_to_sales_order;
+  let pendingQc: { operator_name: string | null; created_at: string } | null = null;
+  try {
+    pendingQc = await c.env.DB.prepare('SELECT operator_name, created_at FROM op_pending_close WHERE katana_mo_id = ? AND closed_at IS NULL').bind(mo.id).first();
+  } catch {
+    /* update 0024 not applied */
+  }
   const times = await stepTimesForMo(c.env.DB, mo.id);
   opRows.sort((a, b) => a.rank - b.rank);
   const openSteps = opRows.filter((r) => r.status !== 'COMPLETED');
@@ -420,7 +418,7 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
   const canFinish = !!step && step.status !== 'COMPLETED' && (office || st.some((t) => t.user_id === user.id) || assignedToMe);
   const started = step && (step.status === 'IN_PROGRESS' || step.status === 'PAUSED' || st.length > 0);
   const isLast = !!step && step.id === lastOpen;
-  const closing = isLast && canFinish && !!started && mo.status !== 'DONE';
+  const closing = isLast && canFinish && !!started && mo.status !== 'DONE' && !pendingQc;
   if (closing)
     for (const l of lines.filter((x) => x.tracked)) {
       try {
@@ -469,6 +467,11 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
     >
       <KFlash msg={c.req.query('msg')} err={c.req.query('err')} />
       {mo.status === 'DONE' && <div class="kmsg ok">This order is done in Katana.</div>}
+      {pendingQc && mo.status !== 'DONE' && (
+        <div class="kmsg ok">
+          Sent to QC{pendingQc.operator_name ? ` by ${pendingQc.operator_name}` : ''} {fmtWhen(pendingQc.created_at)}. A manager will check it and close it in Katana.
+        </div>
+      )}
       <div class="kjobgrid">
         <div class="kleft">
           <section class="kcard ktimer" aria-label="Timer">
@@ -743,10 +746,14 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
                       method="post"
                       action={`/op/step/${step.id}/close`}
                       style="display:flex;gap:10px;align-items:center"
-                      onsubmit={`return confirm('Close ${mo.order_no.replace(/['\\]/g, '')}? Katana will add '+this.made.value+' ${pu.replace(/['\\]/g, '')} to stock and use the ingredient amounts shown.')`}
+                      onsubmit={
+                        finalDish
+                          ? `return confirm('Send ${mo.order_no.replace(/['\\]/g, '')} to QC? A manager will enter how many were made and close it.')`
+                          : `return confirm('Close ${mo.order_no.replace(/['\\]/g, '')}? Katana will add '+this.made.value+' ${pu.replace(/['\\]/g, '')} to stock and use the ingredient amounts shown.')`
+                      }
                     >
                       {hidden}
-                      <div class="kclose">
+                      <div class="kclose" hidden={finalDish}>
                         <label class="kbatch">
                           Made
                           <input name="made" value={String(qty)} inputmode="decimal" required style="width:90px" data-made data-planned={String(qty)} /> {pu}
@@ -765,7 +772,7 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
                         )}
                       </div>
                       <button class="kbtn teal" type="submit" style="flex:1;min-width:220px;height:60px;font-size:18px;display:flex;align-items:center;justify-content:center;gap:10px" data-done>
-                        <Tick /> <span data-done-label>Done as recipe</span>
+                        <Tick /> <span data-done-label data-qc={finalDish ? '1' : undefined}>{finalDish ? 'Done, send to QC' : 'Done as recipe'}</span>
                       </button>
                     </form>
                   )
@@ -824,8 +831,8 @@ const scale=()=>{document.querySelectorAll('.king').forEach(showRow);updLabel()}
 const cf=document.getElementById('closeform');if(cf)cf.addEventListener('submit',()=>{document.querySelectorAll('.king').forEach(tr=>{const h=tr.querySelector('[data-adj-base]');if(!h)return;
   const f=Number(tr.dataset.f)||1,u=tr.dataset.u,i=tr.querySelector('[data-adj-in]');
   const shown=adjusting&&i&&i.value.trim()!==''?Number(i.value):kr(Number(tr.dataset.total)*ratio()/f,u);
-  h.value=String(Math.round(shown*f*1e6)/1e6)})},true);
-const updLabel=()=>{const l=document.querySelector('[data-done-label]');if(!l)return;const p=Number(mdl&&mdl.dataset.planned),m=Number(mdl&&mdl.value);
+  h.value=String(Math.round(shown*f*1e6)/1e6)});let t=cf.querySelector('[name=amounts_typed]');if(!t){t=document.createElement('input');t.type='hidden';t.name='amounts_typed';cf.appendChild(t)}t.value=adjusting?'1':''},true);
+const updLabel=()=>{const l=document.querySelector('[data-done-label]');if(!l||l.dataset.qc)return;const p=Number(mdl&&mdl.dataset.planned),m=Number(mdl&&mdl.value);
   l.textContent=adjusting?'Done with these amounts':(mdl&&m!==p?'Done: '+fmt(m)+' made':'Done as recipe')};
 if(mdl){mdl.addEventListener('input',scale)}
 document.querySelectorAll('[data-adj-in]').forEach(i=>i.addEventListener('input',()=>{i.dataset.touched='1'}));

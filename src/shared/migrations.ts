@@ -21,6 +21,7 @@ import m0020 from '../../migrations/0020_op_step_times.sql';
 import m0021 from '../../migrations/0021_op_pause_reason.sql';
 import m0022 from '../../migrations/0022_item_method.sql';
 import m0023 from '../../migrations/0023_item_shelf_life.sql';
+import m0024 from '../../migrations/0024_op_pending_close.sql';
 import m0040 from '../../migrations/0040_manager_app.sql';
 import m0041 from '../../migrations/0041_qc_drive_and_batch.sql';
 import m0042 from '../../migrations/0042_recipe_reviews.sql';
@@ -45,6 +46,7 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   { name: '0021_op_pause_reason.sql', sql: m0021 },
   { name: '0022_item_method.sql', sql: m0022 },
   { name: '0023_item_shelf_life.sql', sql: m0023 },
+  { name: '0024_op_pending_close.sql', sql: m0024 },
   { name: '0040_manager_app.sql', sql: m0040 },
   { name: '0041_qc_drive_and_batch.sql', sql: m0041 },
   { name: '0042_recipe_reviews.sql', sql: m0042 },
