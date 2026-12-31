@@ -13,6 +13,7 @@ import { audit } from '../shared/auth';
 import { Flash, fmtWhen, withMsg } from '../modules/production/common';
 import { addDays, allPages, cachedKatanaMeta, londonDay } from '../modules/production/katana';
 import { operatorsCached } from '../operator/steps';
+import { DiffList, recipeDiffs, recipeRoutes } from './recipes';
 import { driveConnection, driveRoutes, fetchPhoto, folderLink, photoName, renamePhoto, uploadPhoto } from './drive';
 
 export const managerRoutes = new Hono<AppEnv>();
@@ -99,7 +100,7 @@ textarea{height:auto;padding:8px 10px;min-height:70px;width:100%}
 @media (max-width:900px){.qcgrid,.grid2{grid-template-columns:1fr}}
 `;
 
-function Page(props: { title: string; user: User; env: string; tab: 'jobs' | 'qc' | 'tasks'; counts?: Partial<Record<'jobs' | 'qc' | 'tasks', number>>; msg?: string; err?: string; children: Child }) {
+export function Page(props: { title: string; user: User; env: string; tab: 'jobs' | 'qc' | 'tasks'; counts?: Partial<Record<'jobs' | 'qc' | 'tasks', number>>; msg?: string; err?: string; children: Child }) {
   const t = (k: 'jobs' | 'qc' | 'tasks', label: string, href: string) => (
     <a class={props.tab === k ? 'on' : ''} href={href}>
       {label}
@@ -136,11 +137,13 @@ function NotReady(props: { user: User; env: string; tab: 'jobs' | 'qc' | 'tasks'
 /** Open counts for the toggle badges: all from our own database, no Katana reads. */
 async function counts(db: D1Database, user: User) {
   const tasks = await db.prepare("SELECT COUNT(*) AS n FROM mgr_tasks WHERE status = 'open' AND assigned_to = ?").bind(user.id).first<{ n: number }>();
-  return { tasks: tasks?.n ?? 0 };
+  const diffs = await recipeDiffs(db, 'open').catch(() => []); // before the update is applied there's no reviews table
+  return { tasks: (tasks?.n ?? 0) + diffs.length, mine: tasks?.n ?? 0, diffs };
 }
 
 managerRoutes.get('/', (c) => c.redirect('/manager/jobs'));
 managerRoutes.route('/', driveRoutes);
+managerRoutes.route('/', recipeRoutes);
 
 // ---------- Jobs: unassigned / all, tick several, assign ----------
 
@@ -782,7 +785,7 @@ managerRoutes.get('/tasks', async (c) => {
       <div class="mtop">
         <div class="seg small">
           <a class={view === 'mine' ? 'on' : ''} href="/manager/tasks?v=mine">
-            My tasks<span class="count">{cnt.tasks}</span>
+            My tasks<span class="count">{cnt.mine}</span>
           </a>
           <a class={view === 'everyone' ? 'on' : ''} href="/manager/tasks?v=everyone">
             Everyone’s open tasks
@@ -792,6 +795,7 @@ managerRoutes.get('/tasks', async (c) => {
           </a>
         </div>
       </div>
+      {view !== 'done' && <DiffList list={cnt.diffs} />}
       <div class="cols">
         <div class="card">
           {tasks.length === 0 ? (
