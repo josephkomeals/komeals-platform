@@ -445,6 +445,8 @@ stepRoutes.post('/step/:id{[0-9]+}/close', async (c) => {
       batch: outTracked ? { code: batchCode, batch_id: outBatchId, expiry } : null,
       made: { planned, made },
       ingredient_amounts_changed: changedIng,
+      // true only when the operator typed amounts ("Used different amounts"); otherwise changes are just kitchen rounding or the Made scale
+      amounts_typed: String(form.amounts_typed ?? '') === '1',
       ingredient_batches: ingBatches.map((b) => ({ recipe_row: b.row.id, batch_id: b.batchId, qty: b.qty })),
       verified: ok,
       batch_verified: batchOk,

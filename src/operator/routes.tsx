@@ -824,7 +824,7 @@ const scale=()=>{document.querySelectorAll('.king').forEach(showRow);updLabel()}
 const cf=document.getElementById('closeform');if(cf)cf.addEventListener('submit',()=>{document.querySelectorAll('.king').forEach(tr=>{const h=tr.querySelector('[data-adj-base]');if(!h)return;
   const f=Number(tr.dataset.f)||1,u=tr.dataset.u,i=tr.querySelector('[data-adj-in]');
   const shown=adjusting&&i&&i.value.trim()!==''?Number(i.value):kr(Number(tr.dataset.total)*ratio()/f,u);
-  h.value=String(Math.round(shown*f*1e6)/1e6)})},true);
+  h.value=String(Math.round(shown*f*1e6)/1e6)});let t=cf.querySelector('[name=amounts_typed]');if(!t){t=document.createElement('input');t.type='hidden';t.name='amounts_typed';cf.appendChild(t)}t.value=adjusting?'1':''},true);
 const updLabel=()=>{const l=document.querySelector('[data-done-label]');if(!l)return;const p=Number(mdl&&mdl.dataset.planned),m=Number(mdl&&mdl.value);
   l.textContent=adjusting?'Done with these amounts':(mdl&&m!==p?'Done: '+fmt(m)+' made':'Done as recipe')};
 if(mdl){mdl.addEventListener('input',scale)}
