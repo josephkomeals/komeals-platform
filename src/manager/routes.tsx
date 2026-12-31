@@ -13,6 +13,7 @@ import { audit } from '../shared/auth';
 import { Flash, fmtWhen, withMsg } from '../modules/production/common';
 import { addDays, allPages, cachedKatanaMeta, londonDay } from '../modules/production/katana';
 import { operatorsCached } from '../operator/steps';
+import { driveConnection, driveRoutes, fetchPhoto, folderLink, photoName, renamePhoto, uploadPhoto } from './drive';
 
 export const managerRoutes = new Hono<AppEnv>();
 
@@ -139,6 +140,7 @@ async function counts(db: D1Database, user: User) {
 }
 
 managerRoutes.get('/', (c) => c.redirect('/manager/jobs'));
+managerRoutes.route('/', driveRoutes);
 
 // ---------- Jobs: unassigned / all, tick several, assign ----------
 
@@ -356,7 +358,7 @@ managerRoutes.post('/jobs/assign', async (c) => {
 // Final dish = a make order linked to a sales order (sub-recipe orders aren't). "Show all finished" lifts that filter.
 
 type DoneMO = { id: number; order_no: string; variant_id: number; done_date: string | null; is_linked_to_sales_order: boolean; actual_quantity: number | null };
-type QC = { id: number; katana_mo_id: number; order_no: string | null; product_name: string | null; taste_rating: number | null; result: 'draft' | 'approved' | 'rejected'; checked_by: number | null; checked_at: string | null; checker?: string | null };
+type QC = { id: number; katana_mo_id: number; order_no: string | null; product_name: string | null; taste_rating: number | null; batch_code: string | null; expiry_date: string | null; made_qty: number | null; result: 'draft' | 'approved' | 'rejected'; checked_by: number | null; checked_at: string | null; checker?: string | null };
 
 /** Orders finished in the last 7 days: one Katana read every 5 minutes, shared by everyone. */
 const doneMos = (db: D1Database, key: string) =>
@@ -421,6 +423,7 @@ managerRoutes.get('/qc', async (c) => {
           Finished in the last 7 days{staleAt ? ` · Katana busy, list from ${fmtWhen(staleAt)}` : ''}
         </span>
       </div>
+      <DrivePanel user={user} conn={await driveConnection(c.env.DB)} />
       <div class="card">
         {list.length === 0 ? (
           <div class="card-b muted">{filter === 'todo' ? 'Every finished dish has been checked.' : 'Nothing checked yet this week.'}</div>
@@ -463,6 +466,36 @@ managerRoutes.get('/qc', async (c) => {
     </Page>,
   );
 });
+
+function DrivePanel(props: { user: User; conn: Awaited<ReturnType<typeof driveConnection>> }) {
+  const link = folderLink(props.conn);
+  if (!props.conn && props.user.role !== 'admin') return null;
+  return (
+    <div class="card card-b" style="display:flex;gap:12px;align-items:center;margin-bottom:14px;font-size:13.5px">
+      {props.conn ? (
+        <>
+          <span class="pill green">Google Drive on</span>
+          <span>
+            QC photos are saved to {link ? <a href={link} target="_blank" rel="noopener">the KoMeals QC photos folder</a> : 'a KoMeals QC photos folder (made with the first photo)'}
+            {props.conn.email ? `, as ${props.conn.email}` : ''}.
+          </span>
+        </>
+      ) : (
+        <>
+          <span class="pill orange">Google Drive off</span>
+          <span>QC photos are kept in the app for now. Connect Drive to save them in a Drive folder, named by batch code.</span>
+        </>
+      )}
+      {props.user.role === 'admin' && (
+        <form method="post" action={props.conn ? '/manager/drive/disconnect' : '/manager/drive/connect'} style="margin-left:auto">
+          <button class={`btn small${props.conn ? ' ghost' : ''}`} type="submit">
+            {props.conn ? 'Disconnect' : 'Connect Google Drive'}
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}
 
 const PHOTO_KINDS = [
   { kind: 'product', label: 'Photo of the dish' },
@@ -514,9 +547,11 @@ managerRoutes.get('/qc/:mo{[0-9]+}', async (c) => {
   // Order details: from our QC record if there is one, else from the shared finished-orders list (no extra Katana read).
   let orderNo = q?.order_no ?? null;
   let product = q?.product_name ?? null;
-  if ((!orderNo || !product) && c.env.KATANA_API_KEY) {
+  let madeDefault = '';
+  if (c.env.KATANA_API_KEY) {
     const m = (await doneMos(c.env.DB, c.env.KATANA_API_KEY).catch(() => null))?.value.find((x) => x.id === moId);
-    if (m) {
+    if (m?.actual_quantity != null) madeDefault = String(m.actual_quantity);
+    if (m && (!orderNo || !product)) {
       orderNo = m.order_no;
       product = (await namesByVariant(c.env.DB, [m.variant_id])).get(m.variant_id) ?? `Item ${m.variant_id}`;
     }
@@ -558,6 +593,20 @@ managerRoutes.get('/qc/:mo{[0-9]+}', async (c) => {
               );
             })}
           </div>
+          <fieldset style="border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,220px));gap:12px" disabled={locked}>
+            <label>
+              <div class="muted" style="font-size:12.5px">Batch code</div>
+              <input name="batch" maxlength={40} value={q?.batch_code ?? ''} placeholder="e.g. 311226" style="width:100%" />
+            </label>
+            <label>
+              <div class="muted" style="font-size:12.5px">Use by</div>
+              <input type="date" name="expiry" value={q?.expiry_date ?? ''} style="width:100%" />
+            </label>
+            <label>
+              <div class="muted" style="font-size:12.5px">Quantity made</div>
+              <input type="number" name="made" step="any" min="0" value={q?.made_qty != null ? String(q.made_qty) : madeDefault} style="width:100%" />
+            </label>
+          </fieldset>
           <fieldset style="border:0;padding:0;margin:0" disabled={locked}>
             <legend style="margin-bottom:6px">Taste rating</legend>
             <div class="stars">
@@ -593,7 +642,7 @@ managerRoutes.get('/qc/:mo{[0-9]+}', async (c) => {
                 Save for later
               </button>
               <span class="muted" style="font-size:12px;align-self:center">
-                Approving needs all three photos and a taste rating. Add a comment below when rejecting.
+                Approving needs all three photos, the batch code and a taste rating. Add a comment below when rejecting.
               </span>
             </div>
           )}
@@ -636,37 +685,71 @@ managerRoutes.post('/qc/:mo{[0-9]+}', async (c) => {
     q = (await db.prepare('SELECT * FROM qc_checks WHERE katana_mo_id = ?').bind(moId).first<QC>())!;
     await audit(db, user.id, 'qc_check', q.id, 'create', { mo: moId, order_no: orderNo });
   }
+  // Batch code, use-by and quantity made.
+  const batch = String(f['batch'] ?? '').trim().slice(0, 40) || null;
+  const expiry = /^\d{4}-\d{2}-\d{2}$/.test(String(f['expiry'] ?? '')) ? String(f['expiry']) : null;
+  const madeN = Number(String(f['made'] ?? '').trim() || NaN);
+  const made = Number.isFinite(madeN) && madeN >= 0 ? madeN : null;
+  const productName = q.product_name ?? product;
+
   // Photos arrive as data URLs already shrunk in the browser. Cap each at ~1.5 MB.
+  // With Google Drive connected they go to the Drive folder, named by batch code; otherwise they stay in the database.
   const added: string[] = [];
+  let driveNote = '';
   for (const p of PHOTO_KINDS) {
     const v = String(f[`photo_${p.kind}`] ?? '');
     const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(v);
     if (!m) continue;
     if (m[2].length > 2_000_000) return c.redirect(withMsg(back, `${p.label} is too large. Try again.`, false));
-    await db.prepare('INSERT INTO qc_photos (qc_id, kind, mime, data_b64, uploaded_by) VALUES (?, ?, ?, ?, ?)').bind(q.id, p.kind, m[1], m[2], user.id).run();
+    const name = photoName(batch, q.order_no ?? orderNo, productName, p.kind);
+    let fileId: string | null = null;
+    try {
+      fileId = await uploadPhoto(c.env, name, m[1], Uint8Array.from(atob(m[2]), (ch) => ch.charCodeAt(0)));
+    } catch (e) {
+      driveNote = ` (${(e as Error).message} The photo was kept in the app instead.)`;
+    }
+    await db
+      .prepare('INSERT INTO qc_photos (qc_id, kind, mime, data_b64, uploaded_by, drive_file_id, file_name) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(q.id, p.kind, m[1], fileId ? '' : m[2], user.id, fileId, name)
+      .run();
     added.push(p.kind);
+  }
+  // Batch code changed: rename the photos already in Drive so the names keep matching.
+  if (batch && batch !== q.batch_code) {
+    const onDrive = (await db.prepare('SELECT id, kind, drive_file_id FROM qc_photos WHERE qc_id = ? AND drive_file_id IS NOT NULL').bind(q.id).all<{ id: number; kind: string; drive_file_id: string }>()).results;
+    for (const ph of onDrive) {
+      const name = photoName(batch, q.order_no ?? orderNo, productName, ph.kind);
+      await renamePhoto(c.env, ph.drive_file_id, name).catch(() => undefined);
+      await db.prepare('UPDATE qc_photos SET file_name = ? WHERE id = ?').bind(name, ph.id).run();
+    }
   }
   const taste = Number(f['taste']);
   const rating = taste >= 1 && taste <= 5 ? Math.round(taste) : q.taste_rating;
-  await db.prepare('UPDATE qc_checks SET taste_rating = ? WHERE id = ?').bind(rating, q.id).run();
-  if (added.length || rating !== q.taste_rating) await audit(db, user.id, 'qc_check', q.id, 'update', { photos: added, taste_rating: rating });
+  await db.prepare('UPDATE qc_checks SET taste_rating = ?, batch_code = ?, expiry_date = ?, made_qty = ? WHERE id = ?').bind(rating, batch, expiry, made, q.id).run();
+  if (added.length || rating !== q.taste_rating || batch !== q.batch_code || expiry !== q.expiry_date || made !== q.made_qty)
+    await audit(db, user.id, 'qc_check', q.id, 'update', { photos: added, taste_rating: rating, batch_code: batch, expiry_date: expiry, made_qty: made });
 
   if (action === 'approve' || action === 'reject') {
     const kinds = new Set((await db.prepare('SELECT DISTINCT kind FROM qc_photos WHERE qc_id = ?').bind(q.id).all<{ kind: string }>()).results.map((r) => r.kind));
     const missing = PHOTO_KINDS.filter((p) => !kinds.has(p.kind)).map((p) => p.label.toLowerCase());
-    if (action === 'approve' && (missing.length || !rating))
-      return c.redirect(withMsg(back, `Saved, but not approved yet. Still needed: ${[...missing, ...(rating ? [] : ['a taste rating'])].join(', ')}.`, false));
+    const need = [...missing, ...(batch ? [] : ['the batch code']), ...(rating ? [] : ['a taste rating'])];
+    if (action === 'approve' && need.length) return c.redirect(withMsg(back, `Saved, but not approved yet. Still needed: ${need.join(', ')}.${driveNote}`, false));
     const result = action === 'approve' ? 'approved' : 'rejected';
     await db.prepare('UPDATE qc_checks SET result = ?, checked_by = ?, checked_at = ? WHERE id = ?').bind(result, user.id, new Date().toISOString(), q.id).run();
     await audit(db, user.id, 'qc_check', q.id, result, { mo: moId, taste_rating: rating });
     return c.redirect(withMsg(back, result === 'approved' ? 'Approved and stamped.' : 'Marked as rejected. Please add a comment saying why.'));
   }
-  return c.redirect(withMsg(back, 'Saved.'));
+  return c.redirect(withMsg(back, `Saved.${driveNote}`, !driveNote));
 });
 
 managerRoutes.get('/qc/photo/:id{[0-9]+}', async (c) => {
-  const p = await c.env.DB.prepare('SELECT mime, data_b64 FROM qc_photos WHERE id = ?').bind(Number(c.req.param('id'))).first<{ mime: string; data_b64: string }>();
+  const p = await c.env.DB.prepare('SELECT mime, data_b64, drive_file_id FROM qc_photos WHERE id = ?').bind(Number(c.req.param('id'))).first<{ mime: string; data_b64: string; drive_file_id: string | null }>();
   if (!p) return c.notFound();
+  if (p.drive_file_id) {
+    const res = await fetchPhoto(c.env, p.drive_file_id).catch(() => null);
+    if (!res) return c.text('This photo is in Google Drive, but Drive could not be reached.', 502);
+    return c.body(await res.arrayBuffer(), 200, { 'Content-Type': p.mime, 'Cache-Control': 'private, max-age=86400' });
+  }
   const bin = Uint8Array.from(atob(p.data_b64), (ch) => ch.charCodeAt(0));
   return c.body(bin, 200, { 'Content-Type': p.mime, 'Cache-Control': 'private, max-age=86400' });
 });

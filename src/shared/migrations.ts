@@ -22,6 +22,7 @@ import m0021 from '../../migrations/0021_op_pause_reason.sql';
 import m0022 from '../../migrations/0022_item_method.sql';
 import m0023 from '../../migrations/0023_item_shelf_life.sql';
 import m0040 from '../../migrations/0040_manager_app.sql';
+import m0041 from '../../migrations/0041_qc_drive_and_batch.sql';
 
 export const MIGRATIONS: { name: string; sql: string }[] = [
   { name: '0001_foundation.sql', sql: m0001 },
@@ -44,6 +45,7 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   { name: '0022_item_method.sql', sql: m0022 },
   { name: '0023_item_shelf_life.sql', sql: m0023 },
   { name: '0040_manager_app.sql', sql: m0040 },
+  { name: '0041_qc_drive_and_batch.sql', sql: m0041 },
 ];
 
 /** Split a migration file into statements: drop -- comments, split on ; at line ends. */
