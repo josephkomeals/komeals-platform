@@ -11,6 +11,7 @@ import { missingMigrations } from './shared/migrations';
 import { itemRoutes } from './modules/production/items';
 import { productionRoutes } from './modules/production/routes';
 import { operatorRoutes } from './operator/routes';
+import { managerRoutes } from './manager/routes';
 import type { AppEnv } from './shared/types';
 
 const app = new Hono<AppEnv>();
@@ -81,5 +82,6 @@ app.get('/', (c) =>
 app.route('/settings', settingsRoutes);
 app.route('/items', itemRoutes);
 app.route('/production', productionRoutes);
+app.route('/manager', managerRoutes);
 
 export default app;

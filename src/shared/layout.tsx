@@ -163,6 +163,12 @@ const TEAM: NavItem[] = [
   { href: '/team/responsibilities', label: 'Responsibilities', icon: 'list', soon: true },
   { href: '/team/checks', label: 'Daily checks', icon: 'check', soon: true },
 ];
+// Managers app (src/manager): office users only.
+const MANAGERS: NavItem[] = [
+  { href: '/manager/jobs', label: 'Jobs', icon: 'list' },
+  { href: '/manager/qc', label: 'QC', icon: 'check' },
+  { href: '/manager/tasks', label: 'Manager tasks', icon: 'person' },
+];
 const SETTINGS: NavItem[] = [
   { href: '/settings/users', label: 'Users', icon: 'users', adminOnly: true },
   { href: '/settings/audit', label: 'Audit log', icon: 'audit', adminOnly: true },
@@ -229,6 +235,12 @@ export function Shell(props: { title: string; path: string; user: User; env: str
       <div class="app">
         <nav class="side" aria-label="Main">
           <Nav items={MAIN} path={props.path} user={props.user} />
+          {props.user.role !== 'operator' && (
+            <>
+              <div class="section">Managers</div>
+              <Nav items={MANAGERS} path={props.path} user={props.user} />
+            </>
+          )}
           <div class="section">Team</div>
           <Nav items={TEAM} path={props.path} user={props.user} />
           {props.user.role === 'admin' && <div class="section">Settings</div>}
