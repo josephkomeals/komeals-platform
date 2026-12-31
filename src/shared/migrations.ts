@@ -21,6 +21,7 @@ import m0020 from '../../migrations/0020_op_step_times.sql';
 import m0021 from '../../migrations/0021_op_pause_reason.sql';
 import m0022 from '../../migrations/0022_item_method.sql';
 import m0023 from '../../migrations/0023_item_shelf_life.sql';
+import m0024 from '../../migrations/0024_op_pending_close.sql';
 
 export const MIGRATIONS: { name: string; sql: string }[] = [
   { name: '0001_foundation.sql', sql: m0001 },
@@ -42,6 +43,7 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   { name: '0021_op_pause_reason.sql', sql: m0021 },
   { name: '0022_item_method.sql', sql: m0022 },
   { name: '0023_item_shelf_life.sql', sql: m0023 },
+  { name: '0024_op_pending_close.sql', sql: m0024 },
 ];
 
 /** Split a migration file into statements: drop -- comments, split on ; at line ends. */

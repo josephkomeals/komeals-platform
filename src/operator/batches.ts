@@ -39,3 +39,33 @@ export function todayBatchCode(d = new Date()) {
 export const notAvailable = (a: string | null | undefined) => a === 'NOT_AVAILABLE' || a === 'EXPECTED';
 
 export const NOT_AVAILABLE_MSG = 'Item not available on system, please talk to your manager.';
+
+/** Kitchen rounding (12/31): grams and millilitres to whole numbers (9.25 g → 9 g), other units to one decimal
+ *  (2.08 kg → 2.1 kg), whole numbers from 100 up. Tiny amounts keep enough digits not to show 0. The same rule
+ *  runs on the tablet (KROUND_JS), and the rounded amounts are what goes to Katana on closing. */
+export const SMALL_UNITS = /^(g|gr|gram|grams|ml|millilitre|millilitres|milliliter|milliliters|cc)$/i;
+export function kround(n: number, unit: string | null | undefined) {
+  const a = Math.abs(n);
+  if (!(a > 0)) return 0;
+  const dp = SMALL_UNITS.test((unit ?? '').trim()) ? (a >= 1 ? 0 : 1) : a >= 100 ? 0 : a >= 0.1 ? 1 : 2;
+  const r = Math.round(n * 10 ** dp) / 10 ** dp;
+  return r === 0 ? Number(n.toPrecision(1)) : r;
+}
+/** Rounding when only Katana's base unit is known (QC closes): kg and L under 1 round as whole g / ml. */
+export function kroundBase(n: number, uom: string | null | undefined) {
+  const u = (uom ?? '').trim().toLowerCase();
+  if ((u === 'kg' || u === 'l' || u === 'ltr' || u === 'litre' || u === 'liter') && Math.abs(n) < 1) return kround(n * 1000, 'g') / 1000;
+  return kround(n, uom);
+}
+
+/** Base unit of each variant's item in Katana. */
+export async function variantUoms(key: string, variantIds: number[]) {
+  const out = new Map<number, string>();
+  const ids = [...new Set(variantIds)];
+  for (let i = 0; i < ids.length; i += 50) {
+    const q = ids.slice(i, i + 50).map((v) => `ids[]=${v}`).join('&');
+    const r = await katanaGet<{ id: number; product_or_material?: { uom?: string | null } | null }>(key, `/variants?${q}&extend=product_or_material&limit=50`);
+    for (const v of r.data) if (v.product_or_material?.uom) out.set(v.id, v.product_or_material.uom);
+  }
+  return out;
+}
