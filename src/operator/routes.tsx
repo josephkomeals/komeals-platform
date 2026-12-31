@@ -39,6 +39,19 @@ type RecipeRow = {
   traceability?: { batch_id: number | null }[];
 };
 
+/** Kitchen rounding (12/31): grams and millilitres to whole numbers (9.25 g → 9 g), other units to one decimal
+ *  (2.08 kg → 2.1 kg), whole numbers from 100 up. Tiny amounts keep enough digits not to show 0. The same rule
+ *  runs on the tablet (KROUND_JS), and the rounded amounts are what goes to Katana on closing. */
+const SMALL_UNITS = /^(g|gr|gram|grams|ml|millilitre|millilitres|milliliter|milliliters|cc)$/i;
+export function kround(n: number, unit: string | null | undefined) {
+  const a = Math.abs(n);
+  if (!(a > 0)) return 0;
+  const dp = SMALL_UNITS.test((unit ?? '').trim()) ? (a >= 1 ? 0 : 1) : a >= 100 ? 0 : a >= 0.1 ? 1 : 2;
+  const r = Math.round(n * 10 ** dp) / 10 ** dp;
+  return r === 0 ? Number(n.toPrecision(1)) : r;
+}
+const KROUND_JS = `const SMALL=${SMALL_UNITS.toString()};const kr=(n,u)=>{const a=Math.abs(n);if(!(a>0))return 0;const dp=SMALL.test(String(u||'').trim())?(a>=1?0:1):a>=100?0:a>=0.1?1:2;const r=Math.round(n*10**dp)/10**dp;return r===0?Number(n.toPrecision(1)):r};const krs=(n,u)=>kr(n,u).toLocaleString('en-GB',{maximumFractionDigits:2});`;
+
 const fmtAmt = (x: number) => {
   const n = Number(x) || 0;
   return Math.abs(n) >= 10 ? fmtNum(n, 1) : Math.abs(n) >= 1 ? fmtNum(n, 2) : Number(n.toPrecision(3)).toString();
@@ -609,7 +622,14 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
                 const fp = pu1?.factor || 1;
                 const ft = tu?.factor || 1;
                 return (
-                  <div class={`king${l.missing ? ' missing' : ''}`} data-row={String(i)} data-per={String(l.perUnit)} data-total={String(l.total)}>
+                  <div
+                    class={`king${l.missing ? ' missing' : ''}`}
+                    data-row={String(i)}
+                    data-per={String(l.perUnit)}
+                    data-total={String(l.total)}
+                    data-f={String(ft)}
+                    data-u={tu?.name ?? l.base}
+                  >
                     <button type="button" class="kbox tealbox" aria-label={`Mark ${l.name} added`} data-tick>
                       <Tick />
                     </button>
@@ -653,24 +673,19 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
                     </div>
                     <div class="ktot">
                       <div class="v">
-                        <span data-total-out>{fmtAmt(l.total / ft)}</span> <span style="font-size:15px;color:var(--k-ink2)" data-total-unit>{tu?.name ?? l.base}</span>
+                        <span data-total-out>{kround(l.total / ft, tu?.name ?? l.base).toLocaleString('en-GB', { maximumFractionDigits: 2 })}</span> <span style="font-size:15px;color:var(--k-ink2)" data-total-unit>{tu?.name ?? l.base}</span>
                       </div>
                       <div class="ksmall">
                         Katana: {fmtAmt(l.total)} {l.base}
                       </div>
                       {closing && (
-                        <label class="kadj" data-adj hidden>
-                          <input
-                            name={`ia_${l.rowId}`}
-                            form="closeform"
-                            inputmode="decimal"
-                            value={String(Math.round(l.total * 1000) / 1000)}
-                            data-plan={String(l.total)}
-                            aria-label={`Actual ${l.name} used`}
-                            disabled
-                          />{' '}
-                          {l.base}
-                        </label>
+                        <>
+                          <input type="hidden" name={`ia_${l.rowId}`} form="closeform" value={String(kround(l.total / ft, tu?.name ?? l.base) * ft)} data-adj-base />
+                          <label class="kadj" data-adj hidden>
+                            <input inputmode="decimal" value={String(kround(l.total / ft, tu?.name ?? l.base))} aria-label={`Actual ${l.name} used`} data-adj-in />{' '}
+                            <span data-adj-unit>{tu?.name ?? l.base}</span>
+                          </label>
+                        </>
                       )}
                     </div>
                   </div>
@@ -777,14 +792,19 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
       <script
         dangerouslySetInnerHTML={{
           __html: `
+${KROUND_JS}
+const ratio=()=>{const md=document.querySelector('[data-made]');return md&&Number(md.dataset.planned)>0&&Number(md.value)>0?Number(md.value)/Number(md.dataset.planned):1};
+const showRow=tr=>{const f=Number(tr.dataset.f)||1,u=tr.dataset.u,t=Number(tr.dataset.total)*ratio()/f;
+  tr.querySelector('[data-total-out]').textContent=krs(t,u);
+  const i=tr.querySelector('[data-adj-in]');if(i){if(!i.dataset.touched)i.value=String(kr(t,u));tr.querySelector('[data-adj-unit]').textContent=u}};
 const fmt=n=>{const a=Math.abs(n);return a>=10?n.toLocaleString('en-GB',{maximumFractionDigits:1}):a>=1?n.toLocaleString('en-GB',{maximumFractionDigits:2}):String(Number(n.toPrecision(3)))};
 // unit buttons
 document.querySelectorAll('.king').forEach(tr=>{tr.querySelectorAll('.ubtns button').forEach(b=>b.addEventListener('click',()=>{
-  const f=Number(b.dataset.f)||1,u=b.dataset.u;
+  const f=Number(b.dataset.f)||1,u=b.dataset.u,of=Number(tr.dataset.f)||1;
   tr.querySelector('[data-per-out]').textContent=fmt(Number(tr.dataset.per)/f);
   tr.querySelector('[data-per-unit]').textContent=u+' per ${pu.replace(/[^\w ]/g, '')}';
-  const md=document.querySelector('[data-made]'),rr=md&&Number(md.dataset.planned)>0&&Number(md.value)>0?Number(md.value)/Number(md.dataset.planned):1;
-  tr.querySelector('[data-total-out]').textContent=fmt(Number(tr.dataset.total)*rr/f);
+  const i=tr.querySelector('[data-adj-in]');if(i&&i.dataset.touched)i.value=String(kr(Number(i.value)*of/f,u));
+  tr.dataset.f=String(f);tr.dataset.u=u;showRow(tr);
   tr.querySelector('[data-total-unit]').textContent=u;
   tr.querySelectorAll('.ubtns button').forEach(x=>x.classList.toggle('on',x===b));
 }))});
@@ -799,16 +819,18 @@ const ck=document.querySelector('.kclock[data-run]');if(ck){const s0=Number(ck.d
 const em=document.querySelector('[data-edit-method]');if(em)em.addEventListener('click',()=>{const f=document.querySelector('[data-method-form]');f.hidden=!f.hidden});
 // made quantity scales ingredient amounts; "Used different amounts" lets the operator type them
 const mdl=document.querySelector('[data-made]'),adjB=document.querySelector('[data-adjust]');let adjusting=false;
-const scale=()=>{const m=Number(mdl.value),p=Number(mdl.dataset.planned)||0,r=p>0&&m>0?m/p:1;
-  document.querySelectorAll('.king').forEach(tr=>{tr.querySelector('[data-total-out]').textContent=fmt(Number(tr.dataset.total)*r/(Number((tr.querySelector('.ubtns button.on')||{dataset:{}}).dataset.f)||1));
-    const i=tr.querySelector('[data-adj] input');if(i&&!i.dataset.touched)i.value=String(Math.round(Number(i.dataset.plan)*r*1000)/1000)});
-  updLabel()};
+const scale=()=>{document.querySelectorAll('.king').forEach(showRow);updLabel()};
+// what goes to Katana: the rounded amount shown (or typed), in Katana's unit
+const cf=document.getElementById('closeform');if(cf)cf.addEventListener('submit',()=>{document.querySelectorAll('.king').forEach(tr=>{const h=tr.querySelector('[data-adj-base]');if(!h)return;
+  const f=Number(tr.dataset.f)||1,u=tr.dataset.u,i=tr.querySelector('[data-adj-in]');
+  const shown=adjusting&&i&&i.value.trim()!==''?Number(i.value):kr(Number(tr.dataset.total)*ratio()/f,u);
+  h.value=String(Math.round(shown*f*1e6)/1e6)})},true);
 const updLabel=()=>{const l=document.querySelector('[data-done-label]');if(!l)return;const p=Number(mdl&&mdl.dataset.planned),m=Number(mdl&&mdl.value);
   l.textContent=adjusting?'Done with these amounts':(mdl&&m!==p?'Done: '+fmt(m)+' made':'Done as recipe')};
 if(mdl){mdl.addEventListener('input',scale)}
-document.querySelectorAll('[data-adj] input').forEach(i=>i.addEventListener('input',()=>{i.dataset.touched='1'}));
+document.querySelectorAll('[data-adj-in]').forEach(i=>i.addEventListener('input',()=>{i.dataset.touched='1'}));
 if(adjB)adjB.addEventListener('click',()=>{adjusting=!adjusting;adjB.textContent=adjusting?'Cancel':'Used different amounts';
-  document.querySelectorAll('[data-adj]').forEach(l=>{l.hidden=!adjusting;l.querySelector('input').disabled=!adjusting});updLabel()});
+  document.querySelectorAll('[data-adj]').forEach(l=>{l.hidden=!adjusting});updLabel()});
 // pause asks for a reason
 const ask=document.querySelector('[data-ask-reason]');if(ask)ask.addEventListener('click',()=>{const f=document.querySelector('[data-reasons]');f.hidden=!f.hidden});
 // labels: tick a type, set copies, print
