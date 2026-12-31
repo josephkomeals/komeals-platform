@@ -12,7 +12,7 @@ import type { AppEnv, User } from '../shared/types';
 import { withMsg } from '../modules/production/common';
 import { audit } from '../shared/auth';
 import { cachedKatana, dropKatanaCache, katanaGet } from '../modules/production/katana';
-import { batchesInStock, batchTracked, kroundBase, notAvailable, NOT_AVAILABLE_MSG, todayBatchCode, variantUoms } from './batches';
+import { batchesInStock, batchTracked, kroundBase, notAvailable, NOT_AVAILABLE_MSG, qcOn, todayBatchCode, variantUoms } from './batches';
 
 const BASE = 'https://api.katanamrp.com/v1';
 
@@ -399,8 +399,8 @@ async function closeImpl(db: D1Database, key: string, user: User, rowId: number,
       if (!inStock.some((b) => b.batch_id === picked)) return fail('One of the picked batches has no stock left in Katana. Pick again.');
       ingBatches.push({ row: r, batchId: picked, qty: amounts.get(r.id)! });
     }
-    // Final dishes (linked to a sales order) are closed by a manager's QC: save what the operator entered and stop here.
-    if (via === 'kitchen' && mo.is_linked_to_sales_order) return await sendToQc(db, key, user, me, row, mo.order_no, form);
+    // Items with Quality check on (or, before that setting exists, final dishes) are closed by a manager's QC: save what the operator entered and stop here.
+    if (via === 'kitchen' && ((await qcOn(db, mo.variant_id)) ?? !!mo.is_linked_to_sales_order)) return await sendToQc(db, key, user, me, row, mo.order_no, form);
 
     const outTracked = tracked.has(mo.variant_id);
     const batchCode = String(form['batch'] ?? '').trim().slice(0, 40) || (via === 'qc' ? todayBatchCode() : '');

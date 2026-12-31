@@ -13,7 +13,7 @@ import { bestUnit, loadUnits, withSmallMetric, type Unit } from '../modules/prod
 import { dropFinished, operatorsCached, fmtDuration, PAUSE_REASONS, sameTimeRanks, stepRoutes, stepTimesForMo, workedSeconds, type StepTime } from './steps';
 import { KFlash, KShell, stepChip, Tick } from './ui';
 import { labelRoutes, LABELS } from './labels';
-import { batchesInStock, batchTracked, notAvailable, NOT_AVAILABLE_MSG, todayBatchCode, kround, SMALL_UNITS, type BatchStock } from './batches';
+import { batchesInStock, batchTracked, notAvailable, NOT_AVAILABLE_MSG, todayBatchCode, kround, qcOn, SMALL_UNITS, type BatchStock } from './batches';
 
 export const operatorRoutes = new Hono<AppEnv>();
 operatorRoutes.route('/', stepRoutes);
@@ -329,8 +329,8 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
     );
   }
   const me = operatorFor(operators, user.name);
-  // Final dishes (linked to a sales order) are closed by a manager's QC in the managers app.
-  const finalDish = !!mo.is_linked_to_sales_order;
+  // Items with Quality check on (managers app) are closed by a manager's QC, not here.
+  const finalDish = (await qcOn(c.env.DB, mo.variant_id)) ?? !!mo.is_linked_to_sales_order;
   let pendingQc: { operator_name: string | null; created_at: string } | null = null;
   try {
     pendingQc = await c.env.DB.prepare('SELECT operator_name, created_at FROM op_pending_close WHERE katana_mo_id = ? AND closed_at IS NULL').bind(mo.id).first();
