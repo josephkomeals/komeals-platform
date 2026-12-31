@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import { Shell } from './layout';
 import { audit, getDevice, hashPin, isValidPin, registerDevice, requireAdmin } from './auth';
 import type { AppEnv, Role, User } from './types';
+import { MIGRATIONS, appliedMigrations, applyMissing } from './migrations';
 
 const ROLES: Role[] = ['admin', 'manager', 'operator'];
 
@@ -322,4 +323,58 @@ settingsRoutes.get('/audit', async (c) => {
       </section>
     </Shell>,
   );
+});
+
+// ---- Database updates: shows which migrations are applied and lets an admin apply missing ones.
+
+settingsRoutes.get('/database', async (c) => {
+  const applied = await appliedMigrations(c.env.DB);
+  const missing = MIGRATIONS.filter((m) => !applied.includes(m.name));
+  const msg = c.req.query('msg');
+  const err = c.req.query('err');
+  return c.html(
+    <Shell title="Database" path="/settings/database" user={c.get('user')!} env={c.env.APP_ENV}>
+      <div>
+        <h1>Database updates</h1>
+        <p class="sub">
+          New features sometimes need new tables. Updates only add tables and columns; nothing existing is changed or removed.
+        </p>
+      </div>
+      {msg && <p class="msg ok">{msg}</p>}
+      {err && <p class="msg">{err}</p>}
+      <section class="card" style="overflow:hidden">
+        <table>
+          <thead>
+            <tr>
+              <th>Update</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {MIGRATIONS.map((m) => (
+              <tr>
+                <td>{m.name}</td>
+                <td>{applied.includes(m.name) ? <span class="pill green">Applied</span> : <span class="pill orange">Missing</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {missing.length > 0 && (
+          <form class="card-b" method="post" action="/settings/database" style="border-top:1px solid var(--line)">
+            <button class="btn" type="submit">
+              Apply {missing.length} missing update{missing.length === 1 ? '' : 's'} to the {c.env.APP_ENV} database
+            </button>
+          </form>
+        )}
+      </section>
+    </Shell>,
+  );
+});
+
+settingsRoutes.post('/database', async (c) => {
+  const res = await applyMissing(c.env.DB);
+  await audit(c.env.DB, c.get('user')!.id, 'database', null, 'apply_updates', res);
+  const to = (m: string, ok: boolean) => `/settings/database?${ok ? 'msg' : 'err'}=${encodeURIComponent(m)}`;
+  if (res.failed) return c.redirect(to(`Applied ${res.done.length}. ${res.failed} failed: ${res.error}`, false));
+  return c.redirect(to(res.done.length ? `Applied ${res.done.join(', ')}.` : 'Already up to date.', true));
 });

@@ -43,6 +43,9 @@ googleRoutes.get('/auth/google', async (c) => {
 });
 
 googleRoutes.get('/auth/google/callback', async (c) => {
+  // Connecting Google Drive for QC photos (src/manager/drive.ts) shares this callback address.
+  if ((c.req.query('state') ?? '').startsWith('drive.'))
+    return c.redirect(`/manager/drive/finish?${new URLSearchParams({ code: c.req.query('code') ?? '', state: c.req.query('state') ?? '' })}`);
   const saved = getCookie(c, STATE_COOKIE) ?? '';
   deleteCookie(c, STATE_COOKIE, { path: '/auth/google' });
   const [state, verifier] = saved.split('.');

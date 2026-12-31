@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Item units</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F3F4F6}
+a{color:#0F5C55}a:hover{color:#0A3F3A}
+button,input,select{font-family:inherit}
+</style>
+</helmet>
+<div style="min-height: 940px; background: #F3F4F6; font-family: Inter, system-ui, sans-serif; color: #16181D; display: flex; flex-direction: column">
+
+  <header style="background: #16181D; color: #FFFFFF; display: flex; flex-wrap: wrap; align-items: center; gap: 24px; padding: 0 24px; min-height: 60px">
+    <div style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 19px; letter-spacing: -0.01em">Shop Floor</div>
+    <nav aria-label="Main" style="display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 auto">
+      <a href="Main.dc.html" style="color: #C9CDD4; text-decoration: none; padding: 10px 14px; border-radius: 8px; font-size: 14px; font-weight: 500">Assign jobs</a>
+      <a href="Operator.dc.html" style="color: #C9CDD4; text-decoration: none; padding: 10px 14px; border-radius: 8px; font-size: 14px; font-weight: 500">Operator view</a>
+      <a href="TimeLog.dc.html" style="color: #C9CDD4; text-decoration: none; padding: 10px 14px; border-radius: 8px; font-size: 14px; font-weight: 500">Time log</a>
+      <a href="Units.dc.html" style="color: #FFFFFF; background: #2B2F37; text-decoration: none; padding: 10px 14px; border-radius: 8px; font-size: 14px; font-weight: 600">Items &amp; units</a>
+    </nav>
+    <div style="font-size: 13px; color: #C9CDD4">Synced with Katana · 2 min ago</div>
+  </header>
+
+  <div style="padding: 24px 24px 16px">
+    <div style="font-size: 13px; font-weight: 600; color: #5B616E; text-transform: uppercase; letter-spacing: 0.06em">Items from Katana</div>
+    <h1 style="margin: 4px 0 0; font-family: 'Space Grotesk', sans-serif; font-size: 30px; font-weight: 700; letter-spacing: -0.02em">Units of measure</h1>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 16px; padding: 0 24px 32px; align-items: flex-start">
+
+    <section aria-label="Items" style="flex: 1 1 280px; max-width: 320px; min-width: 0; background: #FFFFFF; border: 1px solid #E2E4E8; border-radius: 12px; overflow: hidden">
+      <div style="padding: 12px">
+        <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #5B616E">Search items
+          <input type="search" placeholder="Name or SKU" style="height: 40px; border: 1px solid #D3D6DC; border-radius: 8px; padding: 0 10px; font-size: 14px">
+        </label>
+      </div>
+      <sc-for list="{{ items }}" as="it" hint-placeholder-count="6">
+        <button type="button" onClick="{{ it.pick }}" style="{{ it.style }}">
+          <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+            <span style="font-size: 14px; font-weight: 600; color: #16181D">{{ it.name }}</span>
+            <span style="font-size: 12px; color: #5B616E">{{ it.cat }} · base {{ it.base }}</span>
+          </span>
+          <span style="font-size: 12px; font-weight: 700; color: #3D424C; background: #EEF0F3; padding: 3px 8px; border-radius: 99px; white-space: nowrap">{{ it.count }} units</span>
+        </button>
+      </sc-for>
+    </section>
+
+    <div style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+
+      <section aria-label="Item" style="background: #FFFFFF; border: 1px solid #E2E4E8; border-radius: 12px; padding: 18px">
+        <div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: flex-start">
+          <div>
+            <h2 style="margin: 0; font-size: 20px; font-weight: 700">{{ cur.name }}</h2>
+            <div style="font-size: 13px; color: #5B616E; margin-top: 2px">{{ cur.cat }}</div>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap">
+            <span style="font-size: 12px; font-weight: 700; padding: 6px 10px; border-radius: 8px; background: #EEF0F3; color: #3D424C">Katana stock unit: {{ cur.base }}</span>
+            <span style="font-size: 12px; font-weight: 700; padding: 6px 10px; border-radius: 8px; background: #EEF0F3; color: #3D424C">Katana purchase unit: {{ cur.purchase }}</span>
+          </div>
+        </div>
+        <div style="margin-top: 12px; font-size: 13px; color: #3D424C; background: #F3F4F6; border-radius: 8px; padding: 10px 12px">Katana keeps 2 units per item. Everything below is stored here and converted back to <strong>{{ cur.base }}</strong> whenever we read from or write to Katana.</div>
+      </section>
+
+      <section aria-label="Units" style="background: #FFFFFF; border: 1px solid #E2E4E8; border-radius: 12px; overflow-x: auto">
+        <table style="width: 100%; border-collapse: collapse; font-size: 14px; min-width: 720px">
+          <thead>
+            <tr style="text-align: left; color: #5B616E; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em">
+              <th style="padding: 12px 16px; border-bottom: 1px solid #E2E4E8; font-weight: 700">Unit</th>
+              <th style="padding: 12px 10px; border-bottom: 1px solid #E2E4E8; font-weight: 700">Equals</th>
+              <th style="padding: 12px 10px; border-bottom: 1px solid #E2E4E8; font-weight: 700">Type</th>
+              <th style="padding: 12px 10px; border-bottom: 1px solid #E2E4E8; font-weight: 700">Source</th>
+              <th style="padding: 12px 10px; border-bottom: 1px solid #E2E4E8; font-weight: 700">Operators see it</th>
+              <th style="padding: 12px 16px; border-bottom: 1px solid #E2E4E8; font-weight: 700">Default</th>
+            </tr>
+          </thead>
+          <tbody>
+            <sc-for list="{{ units }}" as="u" hint-placeholder-count="6">
+              <tr>
+                <td style="padding: 10px 16px; border-bottom: 1px solid #EEF0F3; font-weight: 700">{{ u.u }}</td>
+                <td style="padding: 10px 10px; border-bottom: 1px solid #EEF0F3; font-variant-numeric: tabular-nums">{{ u.eq }}</td>
+                <td style="padding: 10px 10px; border-bottom: 1px solid #EEF0F3; color: #3D424C">{{ u.kind }}</td>
+                <td style="padding: 10px 10px; border-bottom: 1px solid #EEF0F3"><span style="{{ u.srcStyle }}">{{ u.src }}</span></td>
+                <td style="padding: 10px 10px; border-bottom: 1px solid #EEF0F3">
+                  <button type="button" onClick="{{ u.toggle }}" aria-pressed="{{ u.showStr }}" aria-label="Show {{ u.u }} to operators" style="{{ u.switchStyle }}"><span style="{{ u.knobStyle }}"></span></button>
+                </td>
+                <td style="padding: 10px 16px; border-bottom: 1px solid #EEF0F3">
+                  <button type="button" onClick="{{ u.makeDefault }}" aria-label="Make {{ u.u }} the operator default" style="{{ u.radioStyle }}"><span style="{{ u.dotStyle }}"></span></button>
+                </td>
+              </tr>
+            </sc-for>
+          </tbody>
+        </table>
+        <div style="padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; border-top: 1px solid #E2E4E8; background: #FBFBFC">
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #3D424C">New unit
+            <input type="text" value="scoop" style="width: 120px; height: 40px; border: 1px solid #D3D6DC; border-radius: 8px; padding: 0 10px; font-size: 14px">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #3D424C">1 unit equals
+            <input type="text" value="0.75" style="width: 100px; height: 40px; border: 1px solid #D3D6DC; border-radius: 8px; padding: 0 10px; font-size: 14px">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #3D424C">Of
+            <select style="height: 40px; border: 1px solid #D3D6DC; border-radius: 8px; padding: 0 10px; font-size: 14px; background: #FFFFFF"><option>cup</option><option>lb</option><option>g</option></select>
+          </label>
+          <button type="button" onClick="{{ addUnit }}" style="height: 40px; padding: 0 16px; border-radius: 8px; border: none; background: #0F5C55; color: #FFFFFF; font-size: 14px; font-weight: 700; cursor: pointer">+ Add unit</button>
+          <span style="font-size: 12px; color: #5B616E; flex-basis: 100%">Weight ↔ weight and volume ↔ volume convert automatically. Weight ↔ volume (lb ↔ cup) needs this item’s density, set once.</span>
+        </div>
+      </section>
+
+      <section aria-label="Converter" style="background: #FFFFFF; border: 1px solid #E2E4E8; border-radius: 12px; padding: 18px">
+        <h2 style="margin: 0 0 12px; font-size: 15px; font-weight: 700">Check it: {{ cur.sample }} {{ cur.base }} in every unit</h2>
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px">
+          <sc-for list="{{ conv }}" as="c" hint-placeholder-count="6">
+            <div style="border: 1px solid #E2E4E8; border-radius: 10px; padding: 10px 12px">
+              <div style="font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums">{{ c.v }}</div>
+              <div style="font-size: 13px; color: #5B616E; font-weight: 600">{{ c.u }}</div>
+            </div>
+          </sc-for>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":940}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { item: 'sugar', show: {}, def: {}, added: {} };
+  }
+  renderVals() {
+    var self = this, st = this.state;
+    var ITEMS = {
+      sugar: { name: 'SUGAR 100 lb.', cat: 'ING DRY FOOD', base: 'lb', purchase: 'bag = 100 lb', sample: 10, def: 3, units: [
+        ['lb', 1, '1 lb', 'Weight', 'Katana'], ['bag', 100, '100 lb', 'Pack', 'Katana'], ['oz', 1 / 16, '1/16 lb', 'Weight', 'Standard'],
+        ['cup', 0.441, '200 g · 0.441 lb', 'Volume', 'Density'], ['tbsp', 0.0276, '1/16 cup', 'Volume', 'Standard'], ['g', 0.0022046, '0.0022 lb', 'Weight', 'Standard'], ['kg', 2.2046, '2.2046 lb', 'Weight', 'Standard']] },
+      vanilla: { name: 'VANILLA FLAVOR', cat: 'ING DRY FOOD', base: 'gal', purchase: '— not set', sample: 0.031, def: 2, units: [
+        ['gal', 1, '1 gal', 'Volume', 'Katana'], ['cup', 1 / 16, '1/16 gal', 'Volume', 'Standard'], ['tbsp', 1 / 256, '1/16 cup', 'Volume', 'Standard'],
+        ['tsp', 1 / 768, '1/3 tbsp', 'Volume', 'Standard'], ['fl oz', 1 / 128, '2 tbsp', 'Volume', 'Standard'], ['ml', 1 / 3785.4, '0.00026 gal', 'Volume', 'Standard']] },
+      flour: { name: 'FLOUR HIGH GLUTEN', cat: 'ING DRY FOOD', base: 'lb', purchase: 'bag = 50 lb', sample: 25, def: 3, units: [
+        ['lb', 1, '1 lb', 'Weight', 'Katana'], ['bag', 50, '50 lb', 'Pack', 'Katana'], ['kg', 2.2046, '2.2046 lb', 'Weight', 'Standard'],
+        ['cup', 0.2998, '136 g · 0.300 lb', 'Volume', 'Density'], ['g', 0.0022046, '0.0022 lb', 'Weight', 'Standard'], ['qt', 1.199, '4 cup', 'Volume', 'Standard']] },
+      mayo: { name: 'MAYONNAISE', cat: 'ING SAUCES & OILS', base: 'gal', purchase: 'case = 4 gal', sample: 0.667, def: 2, units: [
+        ['gal', 1, '1 gal', 'Volume', 'Katana'], ['case', 4, '4 gal', 'Pack', 'Katana'], ['cup', 1 / 16, '1/16 gal', 'Volume', 'Standard'],
+        ['qt', 0.25, '1/4 gal', 'Volume', 'Standard'], ['lb', 0.1235, '8.1 lb/gal', 'Weight', 'Density'], ['g', 0.0002723, '0.00027 gal', 'Weight', 'Density']] },
+      eggs: { name: 'EGGS FRESH', cat: 'ING EGGS', base: 'ea', purchase: 'case = 180 ea', sample: 30, def: 0, units: [
+        ['ea', 1, '1 egg', 'Count', 'Katana'], ['case', 180, '180 ea', 'Pack', 'Katana'], ['dozen', 12, '12 ea', 'Count', 'Custom'], ['flat', 30, '30 ea', 'Count', 'Custom']] },
+      salt: { name: 'SALT', cat: 'ING SPICES', base: 'lb', purchase: '— not set', sample: 0.5, def: 3, units: [
+        ['lb', 1, '1 lb', 'Weight', 'Katana'], ['oz', 1 / 16, '1/16 lb', 'Weight', 'Standard'], ['g', 0.0022046, '0.0022 lb', 'Weight', 'Standard'],
+        ['tbsp', 0.0397, '18 g', 'Volume', 'Density'], ['tsp', 0.01323, '6 g', 'Volume', 'Density']] }
+    };
+    var key = st.item;
+    var cur = ITEMS[key];
+    var list = cur.units.slice();
+    if (st.added[key]) list.push(['scoop', 0.75 * (list.filter(function (x) { return x[0] === 'cup'; })[0] || [0, 1])[1], '0.75 cup', 'Volume', 'Custom']);
+    var srcC = { Katana: ['#DDEBFB', '#1D4E89'], Standard: ['#EEF0F3', '#3D424C'], Density: ['#FDE7D9', '#8A3A0E'], Custom: ['#E3F1EF', '#0F5C55'] };
+    var defIdx = st.def[key] != null ? st.def[key] : cur.def;
+    var fmt = function (n) {
+      if (n >= 1000) return Math.round(n).toLocaleString('en-US');
+      if (n >= 100) return String(Math.round(n));
+      if (n >= 10) return String(Math.round(n * 10) / 10);
+      if (n >= 1) return String(Math.round(n * 100) / 100);
+      return String(Math.round(n * 1000) / 1000);
+    };
+    var units = list.map(function (u, i) {
+      var k = key + ':' + i;
+      var on = st.show[k] != null ? st.show[k] : (u[4] !== 'Katana' || i === 0 || u[3] !== 'Pack');
+      var isDef = i === defIdx;
+      var c = srcC[u[4]];
+      return {
+        u: u[0], eq: u[2], kind: u[3], src: u[4] === 'Density' ? 'Density (item)' : u[4],
+        srcStyle: 'font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 99px; background: ' + c[0] + '; color: ' + c[1],
+        showStr: on ? 'true' : 'false',
+        switchStyle: 'width: 44px; height: 26px; border-radius: 99px; border: none; cursor: pointer; padding: 3px; display: flex; justify-content: ' + (on ? 'flex-end' : 'flex-start') + '; background: ' + (on ? '#0F5C55' : '#C3C7CE'),
+        knobStyle: 'width: 20px; height: 20px; border-radius: 50%; background: #FFFFFF; display: block',
+        radioStyle: 'width: 26px; height: 26px; border-radius: 50%; cursor: pointer; padding: 0; display: flex; align-items: center; justify-content: center; background: #FFFFFF; border: 2px solid ' + (isDef ? '#0F5C55' : '#C3C7CE'),
+        dotStyle: 'width: 12px; height: 12px; border-radius: 50%; display: block; background: ' + (isDef ? '#0F5C55' : 'transparent'),
+        toggle: function () { var s = Object.assign({}, st.show); s[k] = !on; self.setState({ show: s }); },
+        makeDefault: function () { var d = Object.assign({}, st.def); d[key] = i; self.setState({ def: d }); }
+      };
+    });
+    var conv = list.map(function (u) { return { u: u[0], v: fmt(cur.sample / u[1]) }; });
+    var items = Object.keys(ITEMS).map(function (k) {
+      var it = ITEMS[k], on = k === key;
+      return {
+        name: it.name, cat: it.cat, base: it.base, count: it.units.length + (st.added[k] ? 1 : 0),
+        style: 'width: 100%; text-align: left; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 14px; border: none; border-top: 1px solid #EEF0F3; border-left: 4px solid ' + (on ? '#0F5C55' : 'transparent') + '; background: ' + (on ? '#E3F1EF' : '#FFFFFF'),
+        pick: function () { self.setState({ item: k }); }
+      };
+    });
+    return {
+      items: items, cur: cur, units: units, conv: conv,
+      addUnit: function () { var a = Object.assign({}, st.added); a[key] = true; self.setState({ added: a }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

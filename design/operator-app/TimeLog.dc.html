@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Time log</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F3F4F6}
+a{color:#0F5C55}a:hover{color:#0A3F3A}
+button,input,select{font-family:inherit}
+</style>
+</helmet>
+<div style="min-height: 1000px; background: #F3F4F6; font-family: Inter, system-ui, sans-serif; color: #16181D; display: flex; flex-direction: column">
+
+  <header style="background: #16181D; color: #FFFFFF; display: flex; flex-wrap: wrap; align-items: center; gap: 24px; padding: 0 24px; min-height: 60px">
+    <div style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 19px; letter-spacing: -0.01em">Shop Floor</div>
+    <nav aria-label="Main" style="display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 auto">
+      <a href="Main.dc.html" style="color: #C9CDD4; text-decoration: none; padding: 10px 14px; border-radius: 8px; font-size: 14px; font-weight: 500">Assign jobs</a>
+      <a href="Operator.dc.html" style="color: #C9CDD4; text-decoration: none; padding: 10px 14px; border-radius: 8px; font-size: 14px; font-weight: 500">Operator view</a>
+      <a href="TimeLog.dc.html" style="color: #FFFFFF; background: #2B2F37; text-decoration: none; padding: 10px 14px; border-radius: 8px; font-size: 14px; font-weight: 600">Time log</a>
+      <a href="Units.dc.html" style="color: #C9CDD4; text-decoration: none; padding: 10px 14px; border-radius: 8px; font-size: 14px; font-weight: 500">Items &amp; units</a>
+    </nav>
+    <div style="font-size: 13px; color: #C9CDD4">Synced with Katana · 2 min ago</div>
+  </header>
+
+  <div style="padding: 24px 24px 8px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px">
+    <div>
+      <div style="font-size: 13px; font-weight: 600; color: #5B616E; text-transform: uppercase; letter-spacing: 0.06em">Mon Nov 30 – Tue Dec 1</div>
+      <h1 style="margin: 4px 0 0; font-family: 'Space Grotesk', sans-serif; font-size: 30px; font-weight: 700; letter-spacing: -0.02em">Time log</h1>
+    </div>
+    <div role="group" aria-label="Filter" style="display: flex; background: #E5E7EB; border-radius: 10px; padding: 4px">
+      <button type="button" onClick="{{ showAll }}" style="{{ allTab }}">All operations</button>
+      <button type="button" onClick="{{ showFlags }}" style="{{ flagTab }}">Needs attention ({{ flagCount }})</button>
+    </div>
+  </div>
+
+  <div style="padding: 8px 24px 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px">
+    <div style="background: #FFFFFF; border: 1px solid #E2E4E8; border-radius: 12px; padding: 16px">
+      <div style="font-size: 13px; color: #5B616E; font-weight: 600">Operations logged</div>
+      <div style="font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; margin-top: 4px">8</div>
+    </div>
+    <div style="background: #FFFFFF; border: 1px solid #E2E4E8; border-radius: 12px; padding: 16px">
+      <div style="font-size: 13px; color: #5B616E; font-weight: 600">Missing or broken times</div>
+      <div style="font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; margin-top: 4px; color: #8A3A0E">{{ flagCount }}</div>
+    </div>
+    <div style="background: #FFFFFF; border: 1px solid #E2E4E8; border-radius: 12px; padding: 16px">
+      <div style="font-size: 13px; color: #5B616E; font-weight: 600">Paused time captured</div>
+      <div style="font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; margin-top: 4px">1h 00m</div>
+    </div>
+    <div style="background: #FFFFFF; border: 1px solid #E2E4E8; border-radius: 12px; padding: 16px">
+      <div style="font-size: 13px; color: #5B616E; font-weight: 600">Actual vs planned (finished)</div>
+      <div style="font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; margin-top: 4px">+4m</div>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 16px; padding: 0 24px 32px; align-items: flex-start">
+    <section aria-label="Operations" style="flex: 999 1 760px; min-width: 0; background: #FFFFFF; border: 1px solid #E2E4E8; border-radius: 12px; overflow-x: auto">
+      <table style="width: 100%; border-collapse: collapse; font-size: 13px; min-width: 900px">
+        <thead>
+          <tr style="text-align: left; color: #5B616E; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em">
+            <th style="padding: 12px 14px; border-bottom: 1px solid #E2E4E8; font-weight: 700">MO · Operation</th>
+            <th style="padding: 12px 10px; border-bottom: 1px solid #E2E4E8; font-weight: 700">Operator</th>
+            <th style="padding: 12px 10px; border-bottom: 1px solid #E2E4E8; font-weight: 700">Start</th>
+            <th style="padding: 12px 10px; border-bottom: 1px solid #E2E4E8; font-weight: 700">End</th>
+            <th style="padding: 12px 10px; border-bottom: 1px solid #E2E4E8; font-weight: 700">Paused</th>
+            <th style="padding: 12px 10px; border-bottom: 1px solid #E2E4E8; font-weight: 700">Actual / plan</th>
+            <th style="padding: 12px 10px; border-bottom: 1px solid #E2E4E8; font-weight: 700">Katana</th>
+            <th style="padding: 12px 14px; border-bottom: 1px solid #E2E4E8; font-weight: 700"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Action</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <sc-for list="{{ rows }}" as="r" hint-placeholder-count="8">
+            <tr style="{{ r.rowStyle }}">
+              <td style="padding: 12px 14px; border-bottom: 1px solid #EEF0F3">
+                <div style="font-weight: 700">{{ r.product }}</div>
+                <div style="color: #5B616E">MO {{ r.mo }} · {{ r.op }}</div>
+                <sc-if value="{{ r.hasFlag }}" hint-placeholder-val="{{ false }}">
+                  <div style="margin-top: 4px; display: inline-flex; align-items: center; gap: 6px; color: #8A3A0E; font-weight: 600; font-size: 12px">
+                    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#C2410C" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"></path><path d="M12 17h.01"></path><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path></svg>
+                    {{ r.flag }}
+                  </div>
+                </sc-if>
+              </td>
+              <td style="padding: 12px 10px; border-bottom: 1px solid #EEF0F3">{{ r.who }}</td>
+              <td style="padding: 12px 10px; border-bottom: 1px solid #EEF0F3; font-variant-numeric: tabular-nums">{{ r.start }}</td>
+              <td style="padding: 12px 10px; border-bottom: 1px solid #EEF0F3; font-variant-numeric: tabular-nums">{{ r.end }}</td>
+              <td style="padding: 12px 10px; border-bottom: 1px solid #EEF0F3">{{ r.paused }}</td>
+              <td style="padding: 12px 10px; border-bottom: 1px solid #EEF0F3; font-variant-numeric: tabular-nums"><strong>{{ r.actual }}</strong> / {{ r.plan }} <span style="{{ r.varStyle }}">{{ r.variance }}</span></td>
+              <td style="padding: 12px 10px; border-bottom: 1px solid #EEF0F3"><span style="{{ r.syncStyle }}">{{ r.sync }}</span></td>
+              <td style="padding: 12px 14px; border-bottom: 1px solid #EEF0F3; text-align: right">
+                <sc-if value="{{ r.hasFlag }}" hint-placeholder-val="{{ false }}">
+                  <button type="button" onClick="{{ r.open }}" style="height: 36px; padding: 0 14px; border-radius: 8px; border: none; background: #C2410C; color: #FFFFFF; font-size: 13px; font-weight: 700; cursor: pointer">Fix time</button>
+                </sc-if>
+              </td>
+            </tr>
+          </sc-for>
+        </tbody>
+      </table>
+    </section>
+
+    <aside style="flex: 1 1 320px; max-width: 380px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+      <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
+        <section aria-label="Fix time" style="background: #FFFFFF; border: 2px solid #C2410C; border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 12px">
+          <div>
+            <div style="font-size: 12px; font-weight: 700; color: #8A3A0E; text-transform: uppercase; letter-spacing: 0.06em">{{ edit.flag }}</div>
+            <h2 style="margin: 4px 0 0; font-size: 17px; font-weight: 700">{{ edit.product }} · {{ edit.op }}</h2>
+            <div style="font-size: 13px; color: #5B616E">MO {{ edit.mo }} · {{ edit.who }}</div>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+            <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #3D424C">Start
+              <input type="text" value="{{ edit.fixStart }}" style="height: 40px; border: 1px solid #D3D6DC; border-radius: 8px; padding: 0 10px; font-size: 14px">
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #3D424C">End
+              <input type="text" value="{{ edit.fixEnd }}" style="height: 40px; border: 1px solid #D3D6DC; border-radius: 8px; padding: 0 10px; font-size: 14px">
+            </label>
+          </div>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #3D424C">Reason for correction
+            <select style="height: 40px; border: 1px solid #D3D6DC; border-radius: 8px; padding: 0 10px; font-size: 14px; background: #FFFFFF"><option>Forgot to stop timer</option><option>Forgot to start timer</option><option>Worked offline</option><option>Other</option></select>
+          </label>
+          <div style="font-size: 13px; color: #3D424C; background: #F3F4F6; border-radius: 8px; padding: 10px">Corrected actual: <strong>{{ edit.fixActual }}</strong> — will be written to the Katana operation’s actual time. Original entry kept in the audit log.</div>
+          <div style="display: flex; gap: 8px">
+            <button type="button" onClick="{{ save }}" style="flex: 1; height: 44px; border-radius: 10px; border: none; background: #0F5C55; color: #FFFFFF; font-size: 14px; font-weight: 700; cursor: pointer">Save &amp; send to Katana</button>
+            <button type="button" onClick="{{ close }}" style="height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid #D3D6DC; background: #FFFFFF; font-size: 14px; font-weight: 600; cursor: pointer">Cancel</button>
+          </div>
+        </section>
+      </sc-if>
+
+      <section aria-label="Pause reasons" style="background: #FFFFFF; border: 1px solid #E2E4E8; border-radius: 12px; padding: 18px">
+        <h2 style="margin: 0 0 4px; font-size: 15px; font-weight: 700">Where paused time went</h2>
+        <div style="font-size: 13px; color: #5B616E; margin-bottom: 10px">Katana only stores total time — this keeps the why.</div>
+        <div style="display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid #EEF0F3; font-size: 14px"><span>Waiting on ingredients</span><strong>35m</strong></div>
+        <div style="display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid #EEF0F3; font-size: 14px"><span>Break</span><strong>25m</strong></div>
+        <div style="display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid #EEF0F3; font-size: 14px"><span>Kashrut check</span><strong>0m</strong></div>
+        <div style="display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid #EEF0F3; font-size: 14px"><span>Equipment issue</span><strong>0m</strong></div>
+      </section>
+
+      <section aria-label="What gets flagged" style="background: #FFFFFF; border: 1px solid #E2E4E8; border-radius: 12px; padding: 18px; font-size: 13px; color: #3D424C">
+        <h2 style="margin: 0 0 8px; font-size: 15px; font-weight: 700; color: #16181D">Auto-flags</h2>
+        <div style="padding: 4px 0">• Timer running past shift end</div>
+        <div style="padding: 4px 0">• Marked done with no start time</div>
+        <div style="padding: 4px 0">• Operation with no operator</div>
+        <div style="padding: 4px 0">• Actual more than 50% over plan</div>
+      </section>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { filter: 'all', editing: null, fixed: {} };
+  }
+  renderVals() {
+    var self = this, st = this.state;
+    var data = [
+      { id: 'a', mo: '193019 / 1', product: 'BEEF STOCK', op: 'Simmer & strain', who: 'Chef', start: 'Mon 13:10', end: '— still running', paused: '—', actual: '17h 22m', plan: '3h 30m', variance: '', sync: 'Held', flag: 'Timer left running overnight', fixStart: 'Mon 13:10', fixEnd: 'Mon 16:45', fixActual: '3h 35m' },
+      { id: 'b', mo: '193020 / 2', product: 'CAESAR DRESSING', op: 'Mix & portion', who: 'Station 1', start: '— missing', end: 'Mon 15:42', paused: '—', actual: '?', plan: '35m', variance: '', sync: 'Held', flag: 'Marked done with no start time', fixStart: 'Mon 15:00', fixEnd: 'Mon 15:42', fixActual: '42m' },
+      { id: 'c', mo: '193023 / 1', product: 'BABY CARROTS CAULIFLOWER AND BROCCOLI', op: 'Roast', who: '— none', start: '—', end: 'Mon 14:20', paused: '—', actual: '?', plan: '50m', variance: '', sync: 'Held', flag: 'Done in Katana with no operator', fixStart: 'Mon 13:30', fixEnd: 'Mon 14:20', fixActual: '50m' },
+      { id: 'd', mo: '193025 / 2', product: 'BABY CARROTS HAND PEELED W/ STEM', op: 'Peel & trim', who: 'Station 1', start: 'Tue 6:20', end: 'running', paused: '25m · Break', actual: '1h 22m', plan: '2h 00m', variance: '', sync: 'Live' },
+      { id: 'e', mo: '193028 / 1', product: 'BEEF GRAVY SAUCE', op: 'Cook & thicken', who: 'Chef', start: 'Tue 7:05', end: 'running', paused: '—', actual: '48m', plan: '1h 10m', variance: '', sync: 'Live' },
+      { id: 'f', mo: '193024 / 3', product: '1307 FRUIT TART', op: 'Pack & label', who: 'Dispatch Table', start: 'Tue 6:41', end: 'Tue 6:59', paused: '—', actual: '18m', plan: '20m', variance: '−2m', sync: 'Synced' },
+      { id: 'g', mo: '193021 / 1', product: '5025 GRILLED NORWEGIAN SALMON', op: 'Pack & label', who: 'Dispatch Table', start: 'Mon 10:05', end: 'Mon 11:52', paused: '35m · Waiting on ingredients', actual: '1h 12m', plan: '1h 15m', variance: '−3m', sync: 'Synced' },
+      { id: 'h', mo: '193022 / 1', product: 'APPLE STRUDEL ROLL', op: 'Bake', who: 'Chef', start: 'Mon 9:00', end: 'Mon 9:41', paused: '—', actual: '41m', plan: '35m', variance: '+6m', sync: 'Synced' }
+    ];
+    var syncC = { Held: ['#FDE7D9', '#8A3A0E'], Live: ['#DDEBFB', '#1D4E89'], Synced: ['#E3F1EF', '#0F5C55'] };
+    var rows = data.map(function (d) {
+      var fixed = st.fixed[d.id];
+      var r = Object.assign({}, d);
+      if (fixed) { r.start = d.fixStart; r.end = d.fixEnd; r.actual = d.fixActual; r.sync = 'Synced'; r.flag = null; if (r.who === '— none') r.who = 'Chef'; }
+      r.hasFlag = !!r.flag;
+      var c = syncC[r.sync];
+      r.syncStyle = 'font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 99px; background: ' + c[0] + '; color: ' + c[1];
+      r.varStyle = 'margin-left: 4px; font-weight: 700; color: ' + (r.variance.charAt(0) === '+' ? '#8A3A0E' : '#0F5C55');
+      r.rowStyle = st.editing === d.id ? 'background: #FFF6F0' : (r.hasFlag ? 'background: #FFFBF8' : '');
+      r.open = function () { self.setState({ editing: d.id }); };
+      return r;
+    });
+    var flagCount = rows.filter(function (r) { return r.hasFlag; }).length;
+    var shown = st.filter === 'flags' ? rows.filter(function (r) { return r.hasFlag; }) : rows;
+    var edit = st.editing ? data.filter(function (d) { return d.id === st.editing; })[0] : {};
+    var tab = function (on) { return 'height: 40px; padding: 0 16px; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 700; background: ' + (on ? '#FFFFFF' : 'transparent') + '; color: ' + (on ? '#16181D' : '#5B616E'); };
+    return {
+      rows: shown,
+      flagCount: flagCount,
+      allTab: tab(st.filter === 'all'),
+      flagTab: tab(st.filter === 'flags'),
+      showAll: function () { self.setState({ filter: 'all' }); },
+      showFlags: function () { self.setState({ filter: 'flags' }); },
+      editing: !!st.editing,
+      edit: edit,
+      save: function () { var f = Object.assign({}, st.fixed); f[st.editing] = true; self.setState({ fixed: f, editing: null }); },
+      close: function () { self.setState({ editing: null }); }
+    };
+  }
+}
+</script>
+</body>
+</html>
