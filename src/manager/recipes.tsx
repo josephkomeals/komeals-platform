@@ -11,17 +11,20 @@ import { cachedKatana, katanaGet } from '../modules/production/katana';
 import { Page } from './routes';
 
 type Change = { recipe_row: number; before: number; after: number };
-type CloseDetails = { order_no?: string; made?: { planned: number; made: number }; ingredient_amounts_changed?: Change[] };
+type CloseDetails = { order_no?: string; amounts_typed?: boolean; made?: { planned: number; made: number }; ingredient_amounts_changed?: Change[] };
 export type Diff = { audit_id: number; mo_id: number; at: string; who: string | null; order_no: string; planned: number; made: number; off: (Change & { expected: number })[] };
 
-/** Real differences only: an amount that just followed a smaller or bigger batch (80 of 100 made → 80% of each) isn't one. */
+/** Real differences only. Since 31 Dec every close sends kitchen-rounded amounts (2.083 kg → 2.1 kg) and scales them to
+ *  the quantity made, so: only closes where the operator typed amounts ("Used different amounts"; older rows have no flag,
+ *  counted as typed), and only gaps over 5% against the recipe scaled to what was made. */
 function realChanges(d: CloseDetails) {
+  if (d.amounts_typed === false) return [];
   const planned = Number(d.made?.planned) || 0;
   const made = Number(d.made?.made) || planned;
   const ratio = planned > 0 ? made / planned : 1;
   return (d.ingredient_amounts_changed ?? [])
     .map((ch) => ({ ...ch, expected: ch.before * ratio }))
-    .filter((ch) => Math.abs(ch.after - ch.expected) > Math.max(1e-6, Math.abs(ch.expected) * 0.01));
+    .filter((ch) => Math.abs(ch.after - ch.expected) > Math.max(1e-6, Math.abs(ch.expected) * 0.05));
 }
 
 /** Closes with real differences. `open` = not reviewed yet. Looks back 60 days. */
