@@ -11,7 +11,7 @@ import { Hono } from 'hono';
 import type { AppEnv, User } from '../shared/types';
 import { withMsg } from '../modules/production/common';
 import { audit } from '../shared/auth';
-import { dropKatanaCache, katanaGet } from '../modules/production/katana';
+import { cachedKatana, dropKatanaCache, katanaGet } from '../modules/production/katana';
 import { batchesInStock, batchTracked, notAvailable, NOT_AVAILABLE_MSG } from './batches';
 
 const BASE = 'https://api.katanamrp.com/v1';
@@ -62,6 +62,10 @@ async function katanaPatch(key: string, path: string, body: unknown) {
   }
   throw new Error(`Katana answered ${res.status}${why ? `: ${why}` : '.'}`);
 }
+
+/** Katana's operator list changes rarely: keep it 10 minutes, shared by every tablet. */
+export const operatorsCached = (db: D1Database, key: string) =>
+  cachedKatana(db, 'op_operators', 600, async () => (await katanaGet<Operator>(key, '/operators?limit=250')).data.map((o) => ({ id: o.id, operator_name: o.operator_name })));
 
 const readRow = async (key: string, id: string | number) => (await katanaGet<StepRow>(key, `/manufacturing_order_operation_rows?ids=${id}`)).data[0];
 
@@ -180,7 +184,7 @@ stepRoutes.post('/step/:id{[0-9]+}/start', async (c) => {
   if (typeof s === 'string') return c.redirect(s);
   const { user, key, db, rowId, back } = s;
   try {
-    const me = operatorFor((await katanaGet<Operator>(key, '/operators?limit=250')).data, user.name);
+    const me = operatorFor(await operatorsCached(db, key), user.name);
     if (!me) return c.redirect(withMsg(back, `“${user.name}” isn’t an operator in Katana yet. Ask the office to add you there.`, false));
     const row = await readRow(key, rowId);
     if (!row) return c.redirect(withMsg(back, 'That job no longer exists in Katana.', false));
@@ -243,7 +247,7 @@ stepRoutes.post('/step/:id{[0-9]+}/pause', async (c) => {
   const { user, key, db, rowId, back, form } = s;
   const reason = PAUSE_REASONS.find((r) => r === String(form['reason'] ?? '')) ?? null;
   try {
-    const me = operatorFor((await katanaGet<Operator>(key, '/operators?limit=250')).data, user.name);
+    const me = operatorFor(await operatorsCached(db, key), user.name);
     const row = await readRow(key, rowId);
     if (!row) return c.redirect(withMsg(back, 'That job no longer exists in Katana.', false));
     const times = (await stepTimesForMo(db, row.manufacturing_order_id)) ?? [];
@@ -306,7 +310,7 @@ stepRoutes.post('/step/:id{[0-9]+}/done', async (c) => {
   if (typeof s === 'string') return c.redirect(s);
   const { user, key, db, rowId, back } = s;
   try {
-    const me = operatorFor((await katanaGet<Operator>(key, '/operators?limit=250')).data, user.name);
+    const me = operatorFor(await operatorsCached(db, key), user.name);
     const row = await readRow(key, rowId);
     if (!row) return c.redirect(withMsg(back, 'That job no longer exists in Katana.', false));
     if (row.status === 'COMPLETED') return c.redirect(withMsg(back, `${row.operation_name ?? 'This job'} is already done.`));
@@ -326,7 +330,7 @@ stepRoutes.post('/step/:id{[0-9]+}/close', async (c) => {
   if (typeof s === 'string') return c.redirect(s);
   const { user, key, db, rowId, back, form } = s;
   try {
-    const me = operatorFor((await katanaGet<Operator>(key, '/operators?limit=250')).data, user.name);
+    const me = operatorFor(await operatorsCached(db, key), user.name);
     const row = await readRow(key, rowId);
     if (!row) return c.redirect(withMsg(back, 'That job no longer exists in Katana.', false));
     const moId = row.manufacturing_order_id;

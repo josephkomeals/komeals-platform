@@ -7,10 +7,10 @@ import type { Child } from 'hono/jsx';
 import type { AppEnv } from '../shared/types';
 import { fmtNum, fmtWhen, withMsg } from '../modules/production/common';
 import { audit } from '../shared/auth';
-import { addDays, allPages, cachedKatana, dropKatanaCache, katanaGet, londonDay } from '../modules/production/katana';
+import { addDays, allPages, cachedKatanaMeta, dropKatanaCache, katanaGet, londonDay } from '../modules/production/katana';
 import type { Item } from '../modules/production/items';
 import { bestUnit, loadUnits, withSmallMetric, type Unit } from '../modules/production/units';
-import { dropFinished, fmtDuration, PAUSE_REASONS, sameTimeRanks, stepRoutes, stepTimesForMo, workedSeconds, type StepTime } from './steps';
+import { dropFinished, operatorsCached, fmtDuration, PAUSE_REASONS, sameTimeRanks, stepRoutes, stepTimesForMo, workedSeconds, type StepTime } from './steps';
 import { KFlash, KShell, stepChip, Tick } from './ui';
 import { labelRoutes, LABELS } from './labels';
 import { batchesInStock, batchTracked, notAvailable, NOT_AVAILABLE_MSG, todayBatchCode, type BatchStock } from './batches';
@@ -100,12 +100,13 @@ operatorRoutes.get('/', async (c) => {
   let mos: MO[] = [];
   let rows: OpRow[] = [];
   let ops: Operator[] = [];
+  let staleAt: string | null = null;
   try {
     // One shared snapshot for every tablet, refreshed at most every 45 seconds (Katana allows about 60 requests a minute).
-    ({ mos, ops, rows } = await cachedKatana(c.env.DB, 'op_jobs', 45, async () => {
+    const got = await cachedKatanaMeta(c.env.DB, 'op_jobs', 45, async () => {
       const mosAll: MO[] = [];
       for (const st of ['IN_PROGRESS', 'NOT_STARTED']) mosAll.push(...(await allPages<MO>(key, `/manufacturing_orders?status=${st}`, 4)));
-      const opsList = (await katanaGet<Operator>(key, '/operators?limit=250')).data;
+      const opsList = await operatorsCached(c.env.DB, key);
       const rowAll: OpRow[] = [];
       for (const st of OPEN_OP) rowAll.push(...(await allPages<OpRow>(key, `/manufacturing_order_operation_rows?status=${st}`)));
       const open = new Set(mosAll.map((m) => m.id));
@@ -116,7 +117,9 @@ operatorRoutes.get('/', async (c) => {
           .filter((r) => open.has(r.manufacturing_order_id))
           .map((r) => ({ id: r.id, manufacturing_order_id: r.manufacturing_order_id, operation_name: r.operation_name, status: r.status, rank: r.rank, assigned_operators: r.assigned_operators.map((o) => ({ operator_id: o.operator_id, name: o.name })) })),
       };
-    }));
+    });
+    ({ mos, ops, rows } = got.value);
+    staleAt = got.stale ? got.fetchedAt : null;
   } catch (e) {
     return c.html(
       <KShell title="Jobs" heading="Jobs" name={user.name} office={user.role !== 'operator'}>
@@ -189,6 +192,8 @@ operatorRoutes.get('/', async (c) => {
         </form>
       </div>
       <KFlash msg={c.req.query('msg')} err={c.req.query('err')} />
+      {staleAt && <div class="kmsg" style="background:var(--k-orange-soft);color:var(--k-orange-ink)">Katana is busy right now, so this list is from {fmtWhen(staleAt)}. It updates by itself in a minute.</div>}
+      {staleAt && <script dangerouslySetInnerHTML={{ __html: 'setTimeout(()=>location.reload(),60000)' }} />}
       {myRunning.map((t) => (
         <a class="kmsg" style="display:block;background:var(--k-blue-soft);color:var(--k-blue-ink);text-decoration:none" href={`/op/mo/${t.katana_mo_id}?step=${t.katana_row_id}`}>
           Running now: {t.operation_name ?? 'Job'} on {moById.get(t.katana_mo_id)?.order_no ?? 'an order'}, started {fmtWhen(t.started_at)}. Tap to open it →
@@ -245,7 +250,7 @@ operatorRoutes.post('/op-row/:id{[0-9]+}/assign', async (c) => {
   if (!key) return c.redirect(back);
   const hdr = { Authorization: `Bearer ${key}`, Accept: 'application/json', 'Content-Type': 'application/json' };
   try {
-    const me = operatorFor((await katanaGet<Operator>(key, '/operators?limit=250')).data, user.name);
+    const me = operatorFor(await operatorsCached(c.env.DB, key), user.name);
     if (!me) return c.redirect(withMsg(back, `“${user.name}” isn’t an operator in Katana yet. Ask the office to add you there.`, false));
     const before = (await katanaGet<OpRow>(key, `/manufacturing_order_operation_rows?ids=${rowId}`)).data[0];
     if (!before) return c.redirect(withMsg(back, 'That job no longer exists in Katana.', false));
@@ -311,7 +316,7 @@ operatorRoutes.get('/mo/:id{[0-9]+}', async (c) => {
     rows = (await katanaGet<RecipeRow>(key, `/manufacturing_order_recipe_rows?manufacturing_order_id=${id}&limit=250`)).data;
     [opRows, operators] = await Promise.all([
       katanaGet<OpRow>(key, `/manufacturing_order_operation_rows?manufacturing_order_id=${id}&limit=100`).then((r) => r.data),
-      katanaGet<Operator>(key, '/operators?limit=250').then((r) => r.data),
+      operatorsCached(c.env.DB, key),
     ]);
   } catch (e) {
     return c.html(
