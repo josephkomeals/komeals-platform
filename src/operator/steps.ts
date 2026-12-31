@@ -131,6 +131,27 @@ const canFinish = (user: User, row: StepRow, me: Operator | null, times: StepTim
   times.some((t) => t.katana_row_id === row.id && t.user_id === user.id) ||
   (!!me && row.assigned_operators.some((o) => o.operator_id === me.id));
 
+/** Close our clock on steps that were finished outside the app (in Katana, or the order was closed there). */
+export async function dropFinished(db: D1Database, key: string, running: StepTime[]) {
+  if (!running.length) return running;
+  const q = running.map((r) => `ids[]=${r.katana_row_id}`).join('&');
+  let rows: StepRow[] = [];
+  try {
+    rows = (await katanaGet<StepRow>(key, `/manufacturing_order_operation_rows?${q}&limit=50`)).data;
+  } catch {
+    return running; // Katana busy: leave things as they are
+  }
+  const keep: StepTime[] = [];
+  for (const r of running) {
+    const k = rows.find((x) => x.id === r.katana_row_id);
+    if (!k || k.status === 'COMPLETED') await db.prepare("UPDATE op_step_time SET ended_at = ?, end_reason = 'done', note = COALESCE(note, 'Finished outside the Kitchen app') WHERE id = ?").bind(new Date().toISOString(), r.id).run().catch(async () => {
+      await db.prepare("UPDATE op_step_time SET ended_at = ?, end_reason = 'done' WHERE id = ?").bind(new Date().toISOString(), r.id).run();
+    });
+    else keep.push(r);
+  }
+  return keep;
+}
+
 /** Jobs that may run at the same time: on the same make order, and matching tasks or machine steps (by name)
  *  in the item's Production section that share an Order number. */
 export async function sameTimeRanks(db: D1Database, variantId: number) {
@@ -175,8 +196,20 @@ stepRoutes.post('/step/:id{[0-9]+}/start', async (c) => {
       return c.redirect(withMsg(back, 'The office needs to apply the latest database update (Settings → Database) before jobs can be started.', false));
     }
     if (running.some((r) => r.katana_row_id === row.id)) return c.redirect(withMsg(back, 'You’ve already started this job.'));
-    if (running.length && !(await canRunTogether(db, key, row, running)))
-      return c.redirect(withMsg(back, 'You already have a job running. Pause or finish it first. (Jobs with the same Order number in the item’s Production section can run together.)', false));
+    running = await dropFinished(db, key, running);
+    if (running.length && !(await canRunTogether(db, key, row, running))) {
+      const r0 = running[0];
+      const mo = await fetch(`${BASE}/manufacturing_orders/${r0.katana_mo_id}`, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } })
+        .then((x) => (x.ok ? (x.json() as Promise<{ order_no: string }>) : null))
+        .catch(() => null);
+      return c.redirect(
+        withMsg(
+          back,
+          `You still have ${r0.operation_name ?? 'a job'}${mo ? ` on ${mo.order_no}` : ''} running (started ${new Date(r0.started_at).toLocaleString('en-GB', { timeZone: 'Europe/London', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}). Open it from the banner on the jobs list and pause or finish it first.`,
+          false,
+        ),
+      );
+    }
 
     const earlier = await db.prepare('SELECT COUNT(*) AS n FROM op_step_time WHERE katana_row_id = ?').bind(row.id).first<{ n: number }>();
     const base = earlier?.n ? 0 : Math.round(Number(row.total_actual_time) || 0);

@@ -10,7 +10,7 @@ import { audit } from '../shared/auth';
 import { addDays, allPages, cachedKatana, dropKatanaCache, katanaGet, londonDay } from '../modules/production/katana';
 import type { Item } from '../modules/production/items';
 import { bestUnit, loadUnits, withSmallMetric, type Unit } from '../modules/production/units';
-import { fmtDuration, PAUSE_REASONS, sameTimeRanks, stepRoutes, stepTimesForMo, workedSeconds, type StepTime } from './steps';
+import { dropFinished, fmtDuration, PAUSE_REASONS, sameTimeRanks, stepRoutes, stepTimesForMo, workedSeconds, type StepTime } from './steps';
 import { KFlash, KShell, stepChip, Tick } from './ui';
 import { labelRoutes, LABELS } from './labels';
 import { batchesInStock, batchTracked, notAvailable, NOT_AVAILABLE_MSG, todayBatchCode, type BatchStock } from './batches';
@@ -152,6 +152,14 @@ operatorRoutes.get('/', async (c) => {
   const items = await itemsByVariant(c.env.DB, [...new Set(jobs.map((j) => moById.get(j.manufacturing_order_id)!.variant_id))]);
   const link = (w: string, h: string) => `/op?when=${w}&who=${h}`;
   const unassignedCount = rows.filter((r) => moById.has(r.manufacturing_order_id) && r.assigned_operators.length === 0 && dueOk(moById.get(r.manufacturing_order_id)!)).length;
+  // My running jobs (our clock), so a forgotten timer is easy to find
+  let myRunning: StepTime[] = [];
+  try {
+    myRunning = (await c.env.DB.prepare('SELECT * FROM op_step_time WHERE user_id = ? AND ended_at IS NULL ORDER BY started_at').bind(user.id).all<StepTime>()).results;
+    myRunning = await dropFinished(c.env.DB, key, myRunning);
+  } catch {
+    /* update not applied */
+  }
   const heading = who === 'unassigned' ? 'Not assigned' : who === 'everyone' ? 'Everyone’s jobs' : 'My jobs';
   const myCount = me ? rows.filter((r) => moById.has(r.manufacturing_order_id) && r.assigned_operators.some((o) => o.operator_id === me.id) && dueOk(moById.get(r.manufacturing_order_id)!)).length : 0;
   return c.html(
@@ -181,6 +189,11 @@ operatorRoutes.get('/', async (c) => {
         </form>
       </div>
       <KFlash msg={c.req.query('msg')} err={c.req.query('err')} />
+      {myRunning.map((t) => (
+        <a class="kmsg" style="display:block;background:var(--k-blue-soft);color:var(--k-blue-ink);text-decoration:none" href={`/op/mo/${t.katana_mo_id}?step=${t.katana_row_id}`}>
+          Running now: {t.operation_name ?? 'Job'} on {moById.get(t.katana_mo_id)?.order_no ?? 'an order'}, started {fmtWhen(t.started_at)}. Tap to open it →
+        </a>
+      ))}
       {who === 'me' && !me && (
         <div class="kmsg err">
           “{user.name}” isn’t an operator in Katana, so no jobs can be assigned to you. Ask the office to add you in Katana under Settings → Operators, using the
